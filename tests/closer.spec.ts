@@ -1,0 +1,164 @@
+import { expect, test, type Page } from '@playwright/test';
+
+test.beforeEach(async ({ page }) => {
+  await page.route('https://telegram.org/**', route => route.abort());
+});
+
+async function open(page: Page) {
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Знакомства.' })).toBeVisible();
+}
+
+test('Лента, фильтры, частные настройки и навигация помещаются на экране', async ({ page }) => {
+  for (const width of [320, 390, 768, 1440]) {
+    await page.setViewportSize({ width, height: 850 });
+    await open(page);
+    await expect(page.locator('.hero-photo')).toBeVisible();
+    await expect(page.getByText('Тестовая анкета', { exact: true }).first()).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    const nav = page.getByRole('navigation', { name: width <= 640 ? 'Нижняя навигация' : 'Основная навигация' });
+    await expect(nav.getByRole('button')).toHaveCount(5);
+    await nav.getByRole('button', { name: 'Друзья' }).click();
+    await expect(page.getByRole('heading', { name: 'Друзья.' })).toBeVisible();
+    await nav.getByRole('button', { name: 'Симпатии' }).click();
+    await expect(page.getByRole('heading', { name: 'Симпатии.' })).toBeVisible();
+    await nav.getByRole('button', { name: 'Чаты' }).click();
+    await expect(page.getByRole('heading', { name: 'Чаты.' })).toBeVisible();
+    await nav.getByRole('button', { name: 'Профиль' }).click();
+    await expect(page.getByRole('heading', { name: 'Профиль.' })).toBeVisible();
+    await nav.getByRole('button', { name: 'Знакомства' }).click();
+  }
+  await page.getByRole('button', { name: 'Фильтры' }).click();
+  await expect(page.getByRole('dialog', { name: 'Фильтры поиска' })).toBeVisible();
+  await page.getByRole('button', { name: 'Показать анкеты' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Включить тёмную тему' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await page.getByRole('button', { name: 'Включить светлую тему' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+});
+
+test('Карточка сдвигается жестом, пропускается и возвращается', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  const original = await page.locator('.hero-photo').getAttribute('src');
+  const rect = await page.locator('.hero-card').boundingBox();
+  expect(rect).not.toBeNull();
+  await page.mouse.move(rect!.x + rect!.width * .75, rect!.y + rect!.height * .4);
+  await page.mouse.down();
+  await page.mouse.move(rect!.x + rect!.width * .08, rect!.y + rect!.height * .4, { steps: 14 });
+  await page.mouse.up();
+  await expect(page.locator('.hero-photo')).not.toHaveAttribute('src', original!);
+  await page.getByRole('button', { name: 'Вернуть последнюю пропущенную анкету' }).click();
+  await expect(page.locator('.hero-photo')).toHaveAttribute('src', original!);
+  await page.getByRole('button', { name: 'Открыть анкету' }).click();
+  await expect(page.getByRole('dialog', { name: 'Анкета' })).toBeVisible();
+  await page.getByRole('button', { name: 'Закрыть' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+test('Регистрация, дружба, чат и обмен контактами в двух браузерных сессиях', async ({ page, browser, baseURL }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.request.post('/api/auth', { data: { devUser: 'new' } });
+  const existing = await page.request.get('/api/me');
+  if ((await existing.json()).profile) {
+    await page.request.delete('/api/me', { data: { confirm: true } });
+    await page.request.post('/api/auth', { data: { devUser: 'new' } });
+  }
+  const peerContext = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 } });
+  try {
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Начать', exact: true }).click();
+    const next = () => page.getByRole('button', { name: 'Продолжить' }).click();
+    await page.getByLabel('Имя', { exact: true }).fill('Виктория');
+    await next();
+    await page.getByLabel('Дата рождения').fill('1999-07-11');
+    await page.getByRole('checkbox', { name: 'Мне исполнилось 18 лет' }).check();
+    await next();
+    await page.getByRole('button', { name: 'Женщина', exact: true }).click();
+    await next();
+    await page.getByLabel('Город', { exact: true }).fill('Казань');
+    await page.getByLabel('Страна', { exact: true }).fill('Россия');
+    await next();
+    await page.getByRole('button', { name: 'Дружба', exact: true }).click();
+    await next();
+    await expect(page.getByText('Шаг 7 из 12')).toBeVisible();
+    await next();
+    await page.getByRole('button', { name: 'Книги' }).click();
+    await next();
+    await page.getByLabel('О себе').fill('Люблю читать и гулять.');
+    await next();
+    await page.locator('input[type=file]').setInputFiles('dev/photos/masha.jpg');
+    await expect(page.getByAltText('Главная фотография')).toBeVisible();
+    await next();
+    await expect(page.getByRole('heading', { name: 'Твоя анкета' })).toBeVisible();
+    await next();
+    await page.getByRole('checkbox', { name: 'Я принимаю правила сообщества и политику конфиденциальности' }).check();
+    await page.getByRole('button', { name: 'Опубликовать анкету' }).click();
+    await expect(page.getByRole('heading', { name: 'Знакомства.' })).toBeVisible();
+    const saved = await (await page.request.get('/api/me')).json();
+    expect(saved.profile.city).toBe('Казань');
+    expect(saved.profile.photos).toHaveLength(1);
+
+    const peer = await peerContext.newPage();
+    await peer.route('https://telegram.org/**', route => route.abort());
+    await peer.request.post('/api/auth', { data: { devUser: 'sasha' } });
+    await open(peer);
+
+    const bottom = (p: Page) => p.getByRole('navigation', { name: 'Нижняя навигация' });
+    await bottom(page).getByRole('button', { name: 'Друзья' }).click();
+    const sasha = page.locator('.relation-item').filter({ hasText: /Саша, / });
+    await sasha.getByRole('button', { name: 'Предложить дружбу' }).click();
+    await page.getByRole('button', { name: 'Давай познакомимся' }).click();
+    await page.getByRole('button', { name: 'Отправить предложение' }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+
+    await bottom(peer).getByRole('button', { name: /Друзья/ }).click();
+    await peer.getByRole('button', { name: 'Входящие' }).click();
+    const request = peer.locator('.relation-item').filter({ hasText: /Виктория, / });
+    await request.getByRole('button', { name: 'Принять' }).click();
+    await expect(peer.getByText('Не знаешь, с чего начать?')).toBeVisible();
+
+    await bottom(page).getByRole('button', { name: /Чаты/ }).click();
+    await page.locator('.chat-list-row').filter({ hasText: /Саша/ }).click();
+    await page.getByRole('button', { name: 'Как прошёл твой день?' }).click();
+    await expect(page.getByRole('textbox', { name: 'Сообщение' })).toHaveValue('Как прошёл твой день?');
+    await expect(peer.locator('.message-bubble')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Отправить сообщение' }).click();
+    await expect(peer.locator('.message-bubble')).toContainText('Как прошёл твой день?');
+
+    const contact = 'Обмен Telegram-контактами';
+    await page.getByRole('button', { name: contact }).click();
+    await page.getByRole('checkbox', { name: 'Я согласен раскрыть username после взаимного подтверждения' }).check();
+    await page.getByRole('button', { name: 'Запросить обмен' }).click();
+    await expect(page.getByText('Ожидаем согласия собеседника.')).toBeVisible();
+    await peer.getByRole('button', { name: contact }).click();
+    await peer.getByRole('button', { name: 'Согласен поделиться' }).click();
+    await expect(page.getByRole('button', { name: 'Открыть в Telegram · @closer_test_sasha' })).toBeVisible();
+
+    await page.getByRole('button', { name: 'Закрыть' }).click();
+    await page.getByRole('button', { name: 'К списку чатов' }).click();
+    const liked = await peer.request.post(`/api/profiles/${saved.id}/reaction`, { data: { action: 'like' } });
+    expect(liked.ok()).toBe(true);
+    await bottom(page).getByRole('button', { name: /Симпатии/ }).click();
+    await page.getByRole('button', { name: 'Ответить взаимностью' }).click();
+    await expect(page.getByRole('heading', { name: 'Это взаимно!' })).toBeVisible();
+    await page.getByRole('button', { name: 'Начать общение' }).click();
+    await expect(page.locator('.message-bubble')).toContainText('Как прошёл твой день?');
+  } finally {
+    await peerContext.close();
+    await page.request.delete('/api/me', { data: { confirm: true } });
+  }
+});
+
+test('Маршрут модерации защищён по роли', async ({ page }) => {
+  await page.request.post('/api/auth', { data: { devUser: 'sasha' } });
+  await page.goto('/admin');
+  await expect(page.getByRole('heading', { name: 'Доступ ограничен' })).toBeVisible();
+  await page.request.post('/api/auth', { data: { devUser: 'moderator' } });
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Модерация.' })).toBeVisible();
+  await page.getByRole('button', { name: 'Пользователи' }).click();
+  await page.getByRole('textbox', { name: 'Поиск пользователей' }).fill('closer_test_alina');
+  await expect(page.getByText('@closer_test_alina', { exact: false })).toBeVisible();
+});

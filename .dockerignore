@@ -1,0 +1,17 @@
+node_modules
+dist
+.env
+.env.*
+.git
+.agents
+.aws
+.codex
+dev
+library-files
+scratch
+shared
+test-results
+playwright-report
+
+tests
+playwright.config.ts

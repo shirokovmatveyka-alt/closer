@@ -1,0 +1,16 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+!.env.bothost.example
+.agents/
+.aws/
+.cache/
+.codex/
+library-files/
+scratch/
+shared/
+playwright-report/
+test-results/
+*.log
