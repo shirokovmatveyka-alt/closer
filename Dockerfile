@@ -2,7 +2,7 @@ FROM node:24-bookworm-slim AS base
 WORKDIR /opt/closer
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates openssl && rm -rf /var/lib/apt/lists/*
 COPY package.json package-lock.json ./
-RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
+RUN npm ci --no-audit --no-fund && npm cache clean --force
 
 FROM base AS sources
 COPY --chown=node:node . .
