@@ -4,13 +4,15 @@ import { ArrowLeft, ArrowRight, Check, Heart, MapPin, Sparkles } from 'lucide-re
 import brand from '../../../config/brand.json';
 import { genders, goals, privacy, rules, termsVersion, traits } from '../../../config/catalog';
 import { api, errorMessage } from './api';
-import { Avatar, Brand, Chips, Empty, Heading, PhotoEditor, Spinner } from './ui';
+import { Avatar, Brand, Chips, ChoiceField, Empty, Heading, PhotoEditor, Spinner } from './ui';
+import { BirthDateField, validBirthDate } from './birth-date';
 import { PreferencesFields } from './preferences';
 import type { Me, Tag } from './types';
 import { tap } from './telegram';
 
 const steps = ['Привет!', 'Как тебя зовут?', 'Когда твой день рождения?', 'Как ты себя определяешь?', 'Где ты живёшь?', 'Что ты ищешь?', 'Кого хочешь встретить?', 'Что тебе интересно?', 'Расскажи о себе', 'Добавь фотографии', 'Твоя анкета', 'Правила и согласие'];
 const instructions = ['Новые знакомства в твоём темпе.', 'Это имя увидят в твоей анкете.', 'В Closer можно знакомиться с 18 лет.', '', 'Для поиска нужен только город.', 'Можно выбрать несколько целей.', 'Эти настройки можно изменить в любой момент.', 'Общие интересы помогают начать разговор.', 'Пара фраз сделают анкету живее.', 'До шести фотографий. Первая будет главной.', 'Так тебя увидят другие пользователи.', 'Последний шаг перед публикацией.'];
+const formats = [{ value: '', label: 'Любой формат' }, ...['Переписка', 'Голосовые', 'Встречи'].map(label => ({ value: label, label }))];
 function initial(me: Me) {
   const p = me.profile;
   return {
@@ -33,13 +35,8 @@ export function ProfileForm({ me, tags, saved, notice, close, retry }: {
   function set<K extends keyof Draft>(key: K, value: Draft[K]) { setDraft(d => ({ ...d, [key]: value })); }
   function issue(current: number) {
     if (current === 1 && !draft.firstName.trim()) return 'Укажи имя';
-    if (current === 2) {
-      const now = new Date();
-      const [year, month, day] = draft.birthDate.split('-').map(Number);
-      const before = now.getUTCMonth() + 1 < month || (now.getUTCMonth() + 1 === month && now.getUTCDate() < day);
-      const age = now.getUTCFullYear() - year - Number(before);
-      if (!draft.birthDate || !draft.adult || age < 18 || age > 120) return 'Проверь дату рождения и подтверди возраст 18+';
-    }
+    if (current === 2 && !validBirthDate(draft.birthDate)) return 'Проверь дату рождения. Укажи действительную дату и возраст от 18 до 120 лет';
+    if (current === 2 && !draft.adult) return 'Подтверди, что тебе исполнилось 18 лет';
     if (current === 3 && !draft.gender) return 'Выбери вариант';
     if (current === 4 && !draft.city.trim()) return 'Укажи город';
     if (current === 5 && !draft.goals.length) return 'Выбери хотя бы одну цель';
@@ -68,14 +65,14 @@ export function ProfileForm({ me, tags, saved, notice, close, retry }: {
   const fields: Record<number, React.ReactNode> = {
     0: <div className="welcome-tile"><Sparkles size={28} /><div><b>{brand.tagline}</b><p>Дружба, прогулки, переписка или что-то большее. Выбери то, что комфортно тебе.</p></div></div>,
     1: <div className="field-pair"><label>Имя<input maxLength={48} value={draft.firstName} onChange={e => set('firstName', e.target.value)} autoComplete="given-name" /></label><label>Фамилия<input maxLength={60} value={draft.lastName} onChange={e => set('lastName', e.target.value)} autoComplete="family-name" /></label></div>,
-    2: <div className="form-stack"><label>Дата рождения<input aria-label="Дата рождения" type="date" value={draft.birthDate} onChange={e => set('birthDate', e.target.value)} /></label><label className="check-label"><input type="checkbox" checked={draft.adult} onChange={e => set('adult', e.target.checked)} />Мне исполнилось 18 лет</label></div>,
+    2: <div className="form-stack"><BirthDateField value={draft.birthDate} change={date => set('birthDate', date)} /><label className="check-label"><input type="checkbox" checked={draft.adult} onChange={e => set('adult', e.target.checked)} />Мне исполнилось 18 лет</label></div>,
     3: <Chips values={genders.map(label => ({ id: label, label }))} selected={[draft.gender]} change={v => set('gender', v.at(-1) ?? '')} />,
     4: <div className="field-pair"><label>Город<input placeholder="Например, Казань" value={draft.city} maxLength={90} onChange={e => set('city', e.target.value)} /></label><label>Страна<input value={draft.country} maxLength={90} onChange={e => set('country', e.target.value)} /></label></div>,
     5: <Chips values={goals.map(label => ({ id: label, label }))} selected={draft.goals} change={v => set('goals', v)} />,
     6: <PreferencesFields value={draft.preferences} change={v => set('preferences', v)} tags={tags} />,
     7: <Chips values={tags} selected={draft.tags} change={v => set('tags', v)} />,
     8: <div className="form-stack"><label>О себе<textarea maxLength={1200} rows={4} placeholder="Чем любишь заниматься в свободное время?" value={draft.bio} onChange={e => set('bio', e.target.value)} /></label>
-      <div className="field-pair"><label>Настроение<input maxLength={40} value={draft.mood} onChange={e => set('mood', e.target.value)} /></label><label>Формат общения<select value={draft.format} onChange={e => set('format', e.target.value)}><option value="">Любой формат</option><option>Переписка</option><option>Голосовые</option><option>Встречи</option></select></label></div>
+      <div className="field-pair"><label>Настроение<input maxLength={40} value={draft.mood} onChange={e => set('mood', e.target.value)} /></label><ChoiceField label="Формат общения" value={draft.format} options={formats} change={value => set('format', value)} /></div>
       <Chips values={traits.map(label => ({ id: label, label }))} selected={draft.traits} change={v => set('traits', v)} />
     </div>,
     9: <PhotoEditor photos={draft.photos} change={v => set('photos', v)} notice={notice} />,

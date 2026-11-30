@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, Flag, LayoutDashboard, Search, Settings2, ShieldCheck, UsersRound } from 'lucide-react';
 import { api, errorMessage, q } from './api';
-import { Avatar, Brand, Empty, Heading, Sheet, Skeleton } from './ui';
+import { Avatar, Brand, ChoiceField, Empty, Heading, Sheet, Skeleton } from './ui';
 import type { Card, Me, Page } from './types';
 import type { Notice } from './discover';
 
@@ -29,6 +29,7 @@ export default function Admin({ me, notice }: { me: Me; notice: Notice }) {
   const [hours, setHours] = useState(24);
   const [photoId, setPhotoId] = useState('');
   const [report, setReport] = useState<Report>();
+  const [reportPhoto, setReportPhoto] = useState<string>();
   const [ticket, setTicket] = useState<Ticket>();
   const [catalog, setCatalog] = useState<Catalog>();
   const [reply, setReply] = useState('');
@@ -100,7 +101,9 @@ export default function Admin({ me, notice }: { me: Me; notice: Notice }) {
       <div className="person-line"><Avatar profile={target.profile} /><div><strong>{target.username ? `@${target.username}` : 'Без username'}</strong><small>ID Telegram · {target.telegramId}</small></div></div>
       {target.profile && <><p className="wrapped-text">{target.profile.bio}</p><div className="own-gallery">{target.profile.photos.map(p => <button type="button" key={p.id} className={photoId === p.id ? 'picked-photo' : ''} onClick={() => { setPhotoId(p.id); setAction('APPROVE_PHOTO'); }}><img src={`${p.thumbnail}&review=1`} alt={p.status ?? 'Фото'} /><span>{p.status}</span></button>)}</div></>}
       <form className="form-stack" onSubmit={e => { e.preventDefault(); void mutate(async () => { await api(`/admin/users/${target.id}`, 'POST', { action, reason, hours, photoId: photoId || undefined }); setTarget(undefined); }, 'Решение сохранено'); }}>
-        <label>Действие<select value={action} required onChange={e => setAction(e.target.value)}><option value="">Выбрать</option>{Object.entries(modNames).filter(([id]) => (id !== 'BAN' || isAdmin) && (!id.includes('PHOTO') || photoId)).map(([id, name]) => <option value={id} key={id}>{name}</option>)}</select></label>
+        <ChoiceField label="Действие" value={action} change={setAction} options={Object.entries(modNames)
+          .filter(([id]) => (id !== 'BAN' || isAdmin) && (!id.includes('PHOTO') || photoId))
+          .map(([value, label]) => ({ value, label }))} />
         {action === 'TEMP_BAN' && <label>Часы<input type="number" min={1} max={8760} value={hours} onChange={e => setHours(Number(e.target.value))} /></label>}
         <label>Основание<textarea value={reason} onChange={e => setReason(e.target.value)} minLength={3} maxLength={500} rows={3} required /></label>
         <button className="primary" disabled={busy || !action}>Применить</button>
@@ -108,11 +111,13 @@ export default function Admin({ me, notice }: { me: Me; notice: Notice }) {
     </div></Sheet>}
     {report && <Sheet title="Материалы жалобы" close={() => setReport(undefined)}><div className="form-stack">
       <p><strong>{report.reason}</strong></p><p className="wrapped-text">{report.details}</p>{report.evidence?.map((v, i) => <blockquote className="ticket" key={i}>{v.text || 'В сообщении была фотография'}<br /><small>{new Date(v.createdAt).toLocaleString('ru')}</small>
-        {v.photoIds?.map(photo => <a className="text-button" key={photo} href={`/api/admin/reports/${report.id}/media/${photo}`} target="_blank" rel="noopener noreferrer">Открыть фото из жалобы</a>)}
+        {v.photoIds?.map(photo => <button type="button" className="text-button" key={photo} onClick={() => setReportPhoto(photo)}>Открыть фото из жалобы</button>)}
       </blockquote>)}
       {report.toId && <button className="secondary" onClick={() => { setSearch(report.toId!); setView('users'); setReport(undefined); }}>Найти пользователя</button>}
       {report.status === 'OPEN' && <div className="inline-actions">{(['RESOLVED', 'DISMISSED'] as const).map(state => <button key={state} disabled={busy} className={state === 'RESOLVED' ? 'primary' : 'secondary'} onClick={() => mutate(async () => { await api(`/admin/reports/${report.id}`, 'PATCH', { state }); setReport(undefined); }, 'Жалоба обработана')}>{state === 'RESOLVED' ? 'Обработана' : 'Отклонить'}</button>)}</div>}
-    </div></Sheet>}
+    </div>{reportPhoto && <Sheet title="Фотография из жалобы" close={() => setReportPhoto(undefined)}>
+      <img className="viewer-photo" src={`/api/admin/reports/${report.id}/media/${reportPhoto}`} alt="Фотография из жалобы" />
+    </Sheet>}</Sheet>}
     {ticket && <Sheet title="Обращение в поддержку" close={() => setTicket(undefined)}><form className="form-stack" onSubmit={e => { e.preventDefault(); void mutate(async () => { await api(`/admin/support/${ticket.id}`, 'PATCH', { reply }); setTicket(undefined); }, 'Ответ отправлен'); }}><p className="wrapped-text">{ticket.text}</p><label>Ответ<textarea value={reply} onChange={e => setReply(e.target.value)} rows={4} maxLength={2000} required /></label><button className="primary" disabled={busy}>Отправить ответ</button></form></Sheet>}
     {catalog && <Sheet title="Интерес" close={() => setCatalog(undefined)}><form className="form-stack" onSubmit={e => { e.preventDefault(); void mutate(async () => { await api('/admin/catalog', 'PUT', catalog); setCatalog(undefined); }, 'Интерес сохранён'); }}>
       <div className="field-pair"><label>Идентификатор<input value={catalog.id} onChange={e => setCatalog({ ...catalog, id: e.target.value })} disabled={Boolean(records?.items.some(v => 'id' in v && v.id === catalog.id)) && catalog !== blank && (records?.items as Catalog[]).includes(catalog)} pattern="[a-z0-9-]{2,45}" required /></label><label>Эмодзи<input value={catalog.emoji} onChange={e => setCatalog({ ...catalog, emoji: e.target.value })} maxLength={12} /></label></div>

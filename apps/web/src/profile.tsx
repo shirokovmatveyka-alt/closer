@@ -18,17 +18,25 @@ const items: { id: Section; label: string; icon: LucideIcon }[] = [
 ];
 const notificationNames = ['Новые лайки', 'Предложения дружбы', 'Взаимные симпатии', 'Новые сообщения', 'Принятые предложения', 'Ответы поддержки', 'Новости Closer'];
 const defaults: Settings = { theme: 'system', showActivity: false, shareMatch: false, shareFriend: false, confirmContact: true, notifications: [] };
+const agePlural = new Intl.PluralRules('ru');
 
 export default function Profile({ me, edit, preview, filter, section, test }: { me: Me; edit: () => void; preview: PersonAction; filter: () => void; section: (value: Section) => void; test: boolean }) {
   const p = me.profile;
   if (!p) return null;
+  const plural = agePlural.select(p.age);
+  const ageUnit = plural === 'one' ? 'год' : plural === 'few' ? 'года' : 'лет';
   return <div className="section-page">
     <Heading title="Профиль" description="Твоя анкета и настройки знакомства." />
     <article className="surface own-profile">
       <div className="own-banner" />
       <div className="own-profile-main">
         <Avatar profile={p} size={98} />
-        <div><h2>{p.firstName}{p.lastName ? ` ${p.lastName}` : ''}, {p.age}</h2><p><MapPin size={16} />{p.city}</p>{test && <span className="chip">Тестовая анкета</span>}</div>
+        <div className="own-identity">
+          <h2>{p.firstName}{p.lastName ? ` ${p.lastName}` : ''}</h2>
+          <p><span className="own-age">{p.age} {ageUnit}</span>
+            {p.city && <span className="own-city"><MapPin size={16} />{p.city}</span>}</p>
+          {test && <span className="chip">Тестовая анкета</span>}
+        </div>
         <button className="primary" onClick={edit}>Редактировать</button>
       </div>
       {(p.hidden || p.paused || p.moderation !== 'APPROVED') && <p className="own-status">{p.hidden ? 'Анкета скрыта. ' : ''}{p.paused ? 'Знакомства приостановлены. ' : ''}{p.moderation === 'PENDING' ? 'Анкета на проверке.' : p.moderation === 'REJECTED' ? 'Анкета отклонена. Обнови данные для повторной проверки.' : ''}</p>}

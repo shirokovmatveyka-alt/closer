@@ -6,7 +6,7 @@ test.beforeEach(async ({ page }) => {
 
 async function open(page: Page) {
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Знакомства.' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Знакомства', exact: true })).toBeVisible();
 }
 
 test('Лента, фильтры, частные настройки и навигация помещаются на экране', async ({ page }) => {
@@ -19,13 +19,13 @@ test('Лента, фильтры, частные настройки и нави�
     const nav = page.getByRole('navigation', { name: width <= 640 ? 'Нижняя навигация' : 'Основная навигация' });
     await expect(nav.getByRole('button')).toHaveCount(5);
     await nav.getByRole('button', { name: 'Друзья' }).click();
-    await expect(page.getByRole('heading', { name: 'Друзья.' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Друзья', exact: true })).toBeVisible();
     await nav.getByRole('button', { name: 'Симпатии' }).click();
-    await expect(page.getByRole('heading', { name: 'Симпатии.' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Симпатии', exact: true })).toBeVisible();
     await nav.getByRole('button', { name: 'Чаты' }).click();
-    await expect(page.getByRole('heading', { name: 'Чаты.' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Чаты', exact: true })).toBeVisible();
     await nav.getByRole('button', { name: 'Профиль' }).click();
-    await expect(page.getByRole('heading', { name: 'Профиль.' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Профиль', exact: true })).toBeVisible();
     await nav.getByRole('button', { name: 'Знакомства' }).click();
   }
   await page.getByRole('button', { name: 'Фильтры' }).click();
@@ -53,7 +53,18 @@ test('Карточка сдвигается жестом, пропускаетс
   await expect(page.locator('.hero-photo')).toHaveAttribute('src', original!);
   await page.getByRole('button', { name: 'Открыть анкету' }).click();
   await expect(page.getByRole('dialog', { name: 'Анкета' })).toBeVisible();
-  await page.getByRole('button', { name: 'Закрыть' }).click();
+  await page.getByRole('button', { name: 'Пожаловаться', exact: true }).click();
+  const report = page.getByRole('dialog', { name: 'Пожаловаться' });
+  await report.getByRole('button', { name: 'Причина' }).click();
+  const reasons = page.getByRole('dialog', { name: 'Причина' });
+  await expect(reasons.getByRole('button', { name: 'Мошенничество' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(reasons).toHaveCount(0);
+  await expect(report.getByRole('button', { name: 'Причина' })).toBeFocused();
+  await report.getByRole('button', { name: 'Причина' }).click();
+  await reasons.getByRole('button', { name: 'Мошенничество' }).click();
+  await expect(report.getByRole('button', { name: 'Причина' })).toHaveText('Мошенничество');
+  await report.getByRole('button', { name: 'Закрыть' }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
@@ -71,9 +82,24 @@ test('Регистрация, дружба, чат и обмен контакт�
     await page.getByRole('button', { name: 'Начать', exact: true }).click();
     const next = () => page.getByRole('button', { name: 'Продолжить' }).click();
     await page.getByLabel('Имя', { exact: true }).fill('Виктория');
+    await page.getByLabel('Фамилия', { exact: true }).fill('Александрова-Романовская');
     await next();
-    await page.getByLabel('Дата рождения').fill('1999-07-11');
+    const birthDate = page.getByRole('textbox', { name: 'Дата рождения' });
+    await birthDate.fill('31.02.1999');
     await page.getByRole('checkbox', { name: 'Мне исполнилось 18 лет' }).check();
+    await next();
+    await expect(page.getByRole('status')).toContainText('Проверь дату рождения');
+    await birthDate.fill('11071999');
+    await expect(birthDate).toHaveValue('11.07.1999');
+    await page.getByRole('button', { name: 'Календарь' }).click();
+    const calendar = page.getByRole('dialog', { name: 'Дата рождения' });
+    await expect(calendar.getByRole('button', { name: /11 июля 1999/ })).toHaveAttribute('aria-pressed', 'true');
+    await calendar.getByRole('button', { name: 'Выбрать год' }).click();
+    await calendar.getByRole('button', { name: '2000', exact: true }).click();
+    await calendar.getByRole('button', { name: 'февраль', exact: true }).click();
+    await calendar.getByRole('button', { name: /29 февраля 2000/ }).click();
+    await calendar.getByRole('button', { name: 'Выбрать дату' }).click();
+    await expect(birthDate).toHaveValue('29.02.2000');
     await next();
     await page.getByRole('button', { name: 'Женщина', exact: true }).click();
     await next();
@@ -87,6 +113,9 @@ test('Регистрация, дружба, чат и обмен контакт�
     await page.getByRole('button', { name: 'Книги' }).click();
     await next();
     await page.getByLabel('О себе').fill('Люблю читать и гулять.');
+    await page.getByRole('button', { name: 'Формат общения' }).click();
+    await page.getByRole('dialog', { name: 'Формат общения' }).getByRole('button', { name: 'Переписка' }).click();
+    await expect(page.getByRole('button', { name: 'Формат общения' })).toHaveText('Переписка');
     await next();
     await page.locator('input[type=file]').setInputFiles('dev/photos/masha.jpg');
     await expect(page.getByAltText('Главная фотография')).toBeVisible();
@@ -95,10 +124,23 @@ test('Регистрация, дружба, чат и обмен контакт�
     await next();
     await page.getByRole('checkbox', { name: 'Я принимаю правила сообщества и политику конфиденциальности' }).check();
     await page.getByRole('button', { name: 'Опубликовать анкету' }).click();
-    await expect(page.getByRole('heading', { name: 'Знакомства.' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Знакомства', exact: true })).toBeVisible();
     const saved = await (await page.request.get('/api/me')).json();
     expect(saved.profile.city).toBe('Казань');
+    expect(saved.profile.birthDate).toBe('2000-02-29');
+    expect(saved.profile.format).toBe('Переписка');
     expect(saved.profile.photos).toHaveLength(1);
+    await page.setViewportSize({ width: 320, height: 700 });
+    await page.getByRole('navigation', { name: 'Нижняя навигация' }).getByRole('button', { name: 'Профиль' }).click();
+    await expect(page.getByRole('heading', { name: 'Виктория Александрова-Романовская' })).toBeVisible();
+    await expect(page.locator('.own-age')).toBeVisible();
+    const banner = await page.locator('.own-banner').boundingBox();
+    const identity = await page.locator('.own-identity').boundingBox();
+    const edit = await page.getByRole('button', { name: 'Редактировать', exact: true }).boundingBox();
+    expect(identity!.y).toBeGreaterThan(banner!.y + banner!.height);
+    expect(edit!.y).toBeGreaterThanOrEqual(identity!.y + identity!.height);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+    await page.setViewportSize({ width: 390, height: 844 });
 
     const peer = await peerContext.newPage();
     await peer.route('https://telegram.org/**', route => route.abort());
@@ -157,7 +199,7 @@ test('Маршрут модерации защищён по роли', async ({ 
   await expect(page.getByRole('heading', { name: 'Доступ ограничен' })).toBeVisible();
   await page.request.post('/api/auth', { data: { devUser: 'moderator' } });
   await page.reload();
-  await expect(page.getByRole('heading', { name: 'Модерация.' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Модерация', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Пользователи' }).click();
   await page.getByRole('textbox', { name: 'Поиск пользователей' }).fill('closer_test_alina');
   await expect(page.getByText('@closer_test_alina', { exact: false })).toBeVisible();

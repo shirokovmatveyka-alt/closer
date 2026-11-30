@@ -82,6 +82,23 @@ export default function App() {
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setMessage(''), 3600);
   }, []);
+  useEffect(() => {
+    const onInvalid = (event: Event) => {
+      const field = event.target;
+      if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)) return;
+      event.preventDefault();
+      if (field.form?.querySelector('input:invalid, textarea:invalid') !== field) return;
+      field.focus();
+      const validity = field.validity;
+      const hint = validity.valueMissing ? 'Заполни выделенное поле'
+        : validity.tooShort ? `Введи не меньше ${field.minLength} символов`
+          : validity.tooLong ? `Введи не больше ${field.maxLength} символов`
+            : 'Проверь значение выделенного поля';
+      notice(hint);
+    };
+    document.addEventListener('invalid', onInvalid, true);
+    return () => document.removeEventListener('invalid', onInvalid, true);
+  }, [notice]);
   const refreshed = useCallback(() => { setVersion(v => v + 1); }, []);
   const closeOverlay = useCallback(() => setOverlay(null), []);
   useEffect(() => setupTelegram(), []);

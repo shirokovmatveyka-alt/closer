@@ -7,7 +7,7 @@ import {
 import { dailyQuestions, greetings, reasons } from '../../../config/catalog';
 import { api, errorMessage } from './api';
 import { messages } from './locales';
-import { Avatar, Empty, Heading, IconButton, Sheet, Skeleton, Toggle } from './ui';
+import { Avatar, ChoiceField, Empty, Heading, IconButton, Sheet, Skeleton, Toggle } from './ui';
 import { celebrate, tap } from './telegram';
 import type { Card, Me } from './types';
 
@@ -111,7 +111,7 @@ export function SafetyForm({ profile, mode, close, notice, finished, messageIds 
   }
   return <Sheet title={mode === 'block' ? 'Заблокировать профиль' : 'Пожаловаться'} close={close}><form onSubmit={send} className="form-stack">
     {mode === 'block' ? <p>Анкета, диалог и контакты станут недоступны для вас обоих. Блокировку можно снять в настройках.</p> : <>
-      <label>Причина<select value={reason} onChange={e => setReason(e.target.value)}>{reasons.map(r => <option key={r}>{r}</option>)}</select></label>
+      <ChoiceField label="Причина" value={reason} change={setReason} options={reasons.map(label => ({ value: label, label }))} />
       <label>Подробности<textarea rows={4} maxLength={1500} value={details} onChange={e => setDetails(e.target.value)} /></label>
       {messageIds.length > 0 && <p>К жалобе будет приложено выбранное сообщение.</p>}
     </>}

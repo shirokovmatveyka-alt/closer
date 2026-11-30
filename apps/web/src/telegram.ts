@@ -70,11 +70,19 @@ export function requestPermission() {
     tg()?.requestWriteAccess?.(resolve);
   });
 }
+const backHandlers: (() => void)[] = [];
+const runBack = () => backHandlers.at(-1)?.();
 export function backButton(cb: (() => void) | undefined) {
   const back = initData() ? tg()?.BackButton : undefined;
   if (!back || !cb) return () => {};
-  back.onClick(cb); back.show();
-  return () => { back.offClick(cb); back.hide(); };
+  if (!backHandlers.length) { back.onClick(runBack); back.show(); }
+  const handler = () => cb();
+  backHandlers.push(handler);
+  return () => {
+    const index = backHandlers.indexOf(handler);
+    if (index !== -1) backHandlers.splice(index, 1);
+    if (!backHandlers.length) { back.offClick(runBack); back.hide(); }
+  };
 }
 export function launchSection() {
   const launch = new URLSearchParams(location.hash.replace(/^#/, ''));
