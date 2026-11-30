@@ -6,14 +6,15 @@ import { db, localAuth, lock } from './db';
 import { allowedChat } from './chat';
 import { isBanned } from './security';
 import type { Actor } from './session';
+import { storageConfig } from './service-config';
 
-const bucket = process.env.S3_BUCKET ?? 'closer-media';
-const accessKeyId = process.env.S3_ACCESS_KEY_ID;
-const secretAccessKey = process.env.S3_SECRET_ACCESS_KEY;
+const config = storageConfig();
+const bucket = config.bucket ?? 'closer-media';
 const s3 = new S3Client({
-  region: process.env.S3_REGION ?? 'us-east-1', endpoint: process.env.S3_ENDPOINT,
-  forcePathStyle: process.env.S3_PATH_STYLE === 'true',
-  credentials: accessKeyId && secretAccessKey ? { accessKeyId, secretAccessKey } : undefined,
+  region: config.region,
+  endpoint: config.endpoint,
+  forcePathStyle: config.pathStyle,
+  credentials: config.credentials,
 });
 export const imageTypes = ['image/jpeg', 'image/png', 'image/webp'];
 export const maxImageSize = 12 * 1024 * 1024;

@@ -1,11 +1,11 @@
 import { PrismaClient, Prisma } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
-import Redis from 'ioredis';
 import { HttpException } from '@nestjs/common';
+import { createRedis } from './redis';
+import { databaseUrl } from './service-config';
 
-export const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL! }) });
-export const redis = new Redis(process.env.REDIS_URL ?? 'redis://localhost:6379', { maxRetriesPerRequest: 1, lazyConnect: true });
-redis.on('error', () => { /* Requests fail closed while Redis is unavailable. */ });
+export const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: databaseUrl() }) });
+export const redis = createRedis();
 export type Db = Prisma.TransactionClient;
 
 export async function limit(key: string, capacity: number, seconds: number) {

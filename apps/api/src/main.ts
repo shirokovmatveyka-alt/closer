@@ -3,6 +3,7 @@ import { Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import express, { type NextFunction, type Request, type Response } from 'express';
+import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import helmet from 'helmet';
 import { PublicController, ApiController, AdminController } from './controller';
@@ -12,7 +13,7 @@ import { cleanupMedia, prepareStorage } from './media';
 import { initCatalog } from './profiles';
 import { realtime } from './realtime';
 import { launchBot } from './bot';
-import { configureHosting, migrateOnStart, startupProblem } from './startup';
+import { configureHosting, migrateOnStart, postgresProblem, startupProblem } from './startup';
 
 @Module({ controllers: [PublicController, ApiController, AdminController] })
 class AppModule {}
@@ -39,7 +40,7 @@ async function main() {
       return res.status(503).json({ status: 'starting', waitingFor: problem ?? telegramProblem });
     }
     if (hosted && problem && (req.path === '/api' || req.path.startsWith('/api/')) && req.path !== '/api/legal') {
-      return res.status(503).json({ message: 'Closer запускается. Попробуйте чуть позже.' });
+      return res.status(503).json({ message: 'Closer запускается. Попробуйте чуть позже.', waitingFor: problem });
     }
     const origin = req.get('origin');
     const expected = new URL(process.env.APP_URL ?? 'http://localhost:3000').origin;
@@ -88,14 +89,20 @@ async function main() {
       }
       await initCatalog();
       problem = 'Redis';
-      if (redis.status === 'wait') await redis.connect();
       await redis.ping();
+      await redis.set(`closer:startup:${randomUUID()}`, '1', 'EX', 10);
       problem = 'S3';
       await prepareStorage();
       problem = null;
       console.info('Closer API is ready');
     } catch (error) {
       if (!hosted) throw error;
+      if (problem === 'PostgreSQL') problem = postgresProblem(error, !migrationsApplied);
+      if (problem === 'S3') {
+        const status = (error as { $metadata?: { httpStatusCode?: number } })?.$metadata?.httpStatusCode;
+        if (status === 404) problem = 'S3_BUCKET';
+        if (status === 401 || status === 403) problem = 'S3_CREDENTIALS';
+      }
       console.error(`Closer is waiting for ${problem}`);
       if (!stopping) retry = setTimeout(() => { void initialize(); }, 15_000);
     }

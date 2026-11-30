@@ -37,11 +37,18 @@ const telegramError = (error: unknown) => error instanceof GrammyError ? error.e
 
 const startProblems: Record<string, string> = {
   APP_URL: 'Для Mini App нужен публичный HTTPS-адрес. Укажите его в APP_URL на Bothost и перезапустите Closer.',
-  DATABASE_URL: 'На Bothost нужно настроить подключение к PostgreSQL (DATABASE_URL).',
-  REDIS_URL: 'На Bothost нужно настроить подключение к Redis (REDIS_URL).',
-  S3_BUCKET: 'На Bothost нужно настроить хранилище фотографий (S3_BUCKET и доступ к нему).',
+  DATABASE_URL: 'В Bothost не задана DATABASE_URL. В Neon откройте Connect → Postgres database, скопируйте строку с postgresql:// и сохраните её в переменных Closer.',
+  DATABASE_URL_INVALID: 'В Bothost указана некорректная DATABASE_URL. Вставьте полную строку подключения из Neon → Connect → Postgres database.',
+  S3_CREDENTIALS: 'Проверьте оба ключа S3 и их доступ к бакету. Для Neon скопируйте AWS_ACCESS_KEY_ID и AWS_SECRET_ACCESS_KEY из Connect → Storage.',
+  REDIS_URL: 'Добавьте REDIS_URL или UPSTASH_REDIS_REST_URL и UPSTASH_REDIS_REST_TOKEN на Bothost.',
+  REDIS_URL_INVALID: 'Проверьте адрес Redis. Для Upstash REST используйте UPSTASH_REDIS_REST_URL.',
+  UPSTASH_REDIS_REST_TOKEN: 'Добавьте действующий токен Upstash с правом записи в UPSTASH_REDIS_REST_TOKEN на Bothost.',
+  S3_BUCKET: 'Укажите в S3_BUCKET имя существующего закрытого бакета, например uploads.',
   PostgreSQL: 'Сервер пока не подключился к PostgreSQL или не применил миграции.',
-  Redis: 'Сервер пока не подключился к Redis.',
+  PostgreSQLAuth: 'PostgreSQL отклонил учётные данные. Скопируйте новую строку из Neon → Connect → Postgres database в DATABASE_URL.',
+  PostgreSQLRole: 'Роль PostgreSQL не подходит для миграций. В Neon выберите neondb_owner и скопируйте прямую строку в DATABASE_URL.',
+  PostgreSQLMigration: 'Не удалось применить миграции PostgreSQL. Проверьте состояние миграций и права владельца схемы.',
+  Redis: 'Проверьте адрес Redis и учётные данные. Для Upstash REST нужен действующий токен с правом записи.',
   S3: 'Сервер пока не подключился к хранилищу фотографий S3.',
   production_database_contains_test_accounts: 'Для публикации Closer нужна отдельная база без тестовых анкет.',
 };
