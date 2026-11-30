@@ -12,20 +12,35 @@ import { cleanupMedia, prepareStorage } from './media';
 import { initCatalog } from './profiles';
 import { realtime } from './realtime';
 import { launchBot } from './bot';
+import { configureHosting, migrateOnStart, startupProblem } from './startup';
 
 @Module({ controllers: [PublicController, ApiController, AdminController] })
 class AppModule {}
 
 async function main() {
   const isProduction = process.env.NODE_ENV === 'production';
-  if (isProduction && (process.env.DEV_AUTH === 'true' || !process.env.BOT_TOKEN || !process.env.BOT_USERNAME || !process.env.APP_URL?.startsWith('https://'))) {
-    throw new Error('Production requires HTTPS, Telegram bot configuration and disabled DEV_AUTH');
-  }
+  configureHosting();
+  const hosted = process.env.CLOSER_MIGRATE_ON_START === 'true';
+  const configProblem = startupProblem();
+  if (isProduction && process.env.DEV_AUTH === 'true') throw new Error('Production requires disabled DEV_AUTH');
+  if (configProblem && !hosted) throw new Error(`Missing or invalid production configuration: ${configProblem}`);
+  let problem: string | null = configProblem ?? 'startup';
+  let telegramProblem: string | null = isProduction && hosted ? 'Telegram' : null;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let migrationsApplied = !hosted;
+  let stopping = false;
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { logger: ['log', 'error', 'warn'] });
   app.set('trust proxy', isProduction ? 1 : false);
   app.use(helmet({ contentSecurityPolicy: false, strictTransportSecurity: isProduction }));
   app.use((req: Request, res: Response, next: NextFunction) => {
     res.set('Cache-Control', 'no-store');
+    if (hosted && req.path === '/health') req.url = '/api/health';
+    if (hosted && req.path === '/api/health' && (problem || telegramProblem)) {
+      return res.status(503).json({ status: 'starting', waitingFor: problem ?? telegramProblem });
+    }
+    if (hosted && problem && (req.path === '/api' || req.path.startsWith('/api/')) && req.path !== '/api/legal') {
+      return res.status(503).json({ message: 'Closer запускается. Попробуйте чуть позже.' });
+    }
     const origin = req.get('origin');
     const expected = new URL(process.env.APP_URL ?? 'http://localhost:3000').origin;
     const developmentOrigin = !isProduction && origin && req.get('host') === origin.split('://').at(-1);
@@ -55,18 +70,44 @@ async function main() {
     }));
     http.use(express.static(webRoot, { index: false, redirect: false, dotfiles: 'deny' }));
   }
-  await redis.connect();
-  await db.$connect();
-  if (isProduction && await db.user.count({ where: { isTest: true } })) {
-    throw new Error('Production requires a database without local test accounts');
+  async function initialize() {
+    if (configProblem) {
+      console.error(`Closer is waiting for valid configuration: ${configProblem}`);
+      return;
+    }
+    try {
+      problem = 'PostgreSQL';
+      if (!migrationsApplied) {
+        await migrateOnStart();
+        migrationsApplied = true;
+      }
+      await db.$connect();
+      if (isProduction && await db.user.count({ where: { isTest: true } })) {
+        problem = 'production_database_contains_test_accounts';
+        throw new Error('Production requires a database without local test accounts');
+      }
+      await initCatalog();
+      problem = 'Redis';
+      if (redis.status === 'wait') await redis.connect();
+      await redis.ping();
+      problem = 'S3';
+      await prepareStorage();
+      problem = null;
+      console.info('Closer API is ready');
+    } catch (error) {
+      if (!hosted) throw error;
+      console.error(`Closer is waiting for ${problem}`);
+      if (!stopping) retry = setTimeout(() => { void initialize(); }, 15_000);
+    }
   }
-  await initCatalog();
-  await prepareStorage();
-  realtime(app.getHttpServer(), async (id, cid) => (await allowedChat(db, id, cid)).peerId);
+  if (!hosted) await initialize();
+  realtime(app.getHttpServer(), async (id, cid) => (await allowedChat(db, id, cid)).peerId, () => problem === null);
   await app.listen(Number(process.env.PORT ?? 4000), '0.0.0.0');
-  const stopBot = launchBot();
+  const stopBot = launchBot(() => problem, value => { telegramProblem = value; });
+  if (hosted) void initialize();
   const maintenance = setInterval(async () => {
     try {
+      if (problem) return;
       await cleanupMedia();
       await db.session.deleteMany({ where: { expiresAt: { lt: new Date() } } });
       await db.notification.deleteMany({ where: { createdAt: { lt: new Date(Date.now() - 30 * 86_400_000) } } });
@@ -76,6 +117,8 @@ async function main() {
   }, 60000);
   maintenance.unref();
   const stop = async () => {
+    stopping = true;
+    clearTimeout(retry);
     clearInterval(maintenance);
     stopBot();
     await db.$disconnect();

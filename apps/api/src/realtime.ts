@@ -10,14 +10,14 @@ export function emitUser(id: string, event: string, value?: unknown) {
 export function revokeSockets(id: string) {
   io?.in(`user:${id}`).disconnectSockets(true);
 }
-export function realtime(http: HttpServer, allowTyping: (id: string, conversationId: string) => Promise<string>) {
+export function realtime(http: HttpServer, allowTyping: (id: string, conversationId: string) => Promise<string>, ready: () => boolean) {
   io = new Server(http, {
     maxHttpBufferSize: 2048,
     allowRequest: (req, done) => {
       const origin = req.headers.origin;
       const expected = new URL(process.env.APP_URL ?? 'http://localhost:3000').origin;
       const sameDevelopmentHost = process.env.NODE_ENV !== 'production' && origin?.split('://').at(-1) === req.headers.host;
-      done(null, !origin || origin === expected || sameDevelopmentHost);
+      done(null, ready() && (!origin || origin === expected || sameDevelopmentHost));
     },
   });
   io.use(async (socket, next) => {

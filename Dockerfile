@@ -35,7 +35,7 @@ COPY --chown=nginx:nginx --from=web-build /opt/closer/dist/web/ /usr/share/nginx
 # Bothost can mount the Git checkout at /app when the container starts.
 FROM sources AS bothost
 RUN npm run generate && npm run build:api && npm run build:web && chmod -R a+rX dist
-ENV NODE_ENV=production DEV_AUTH=false CLOSER_WEB_ROOT=/opt/closer/dist/web
+ENV NODE_ENV=production DEV_AUTH=false CLOSER_MIGRATE_ON_START=true CLOSER_WEB_ROOT=/opt/closer/dist/web
 USER node
 EXPOSE 4000
-CMD ["/bin/sh","-c","./node_modules/.bin/prisma migrate deploy && exec node dist/server/apps/api/src/main.js"]
+CMD ["node","dist/server/apps/api/src/main.js"]

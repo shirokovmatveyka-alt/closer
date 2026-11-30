@@ -27,40 +27,119 @@ async function grant(ctx: Context) {
   return true;
 }
 
-export function launchBot() {
-  const token = process.env.BOT_TOKEN;
-  if (!token || process.env.NODE_ENV === 'test') return () => {};
-  const bot = new Bot(token);
+const commands = [
+  { command: 'start', description: 'Открыть Closer' }, { command: 'profile', description: 'Мой профиль' },
+  { command: 'help', description: 'Помощь' }, { command: 'rules', description: 'Правила сообщества' },
+  { command: 'notifications', description: 'Настройки уведомлений' },
+];
+
+const telegramError = (error: unknown) => error instanceof GrammyError ? error.error_code : 'network or internal error';
+
+const startProblems: Record<string, string> = {
+  APP_URL: 'Для Mini App нужен публичный HTTPS-адрес. Укажите его в APP_URL на Bothost и перезапустите Closer.',
+  DATABASE_URL: 'На Bothost нужно настроить подключение к PostgreSQL (DATABASE_URL).',
+  REDIS_URL: 'На Bothost нужно настроить подключение к Redis (REDIS_URL).',
+  S3_BUCKET: 'На Bothost нужно настроить хранилище фотографий (S3_BUCKET и доступ к нему).',
+  PostgreSQL: 'Сервер пока не подключился к PostgreSQL или не применил миграции.',
+  Redis: 'Сервер пока не подключился к Redis.',
+  S3: 'Сервер пока не подключился к хранилищу фотографий S3.',
+  production_database_contains_test_accounts: 'Для публикации Closer нужна отдельная база без тестовых анкет.',
+};
+
+export function registerBot(bot: Bot, getProblem: () => string | null) {
+  const available = (ctx: Context) => {
+    const problem = getProblem();
+    if (!problem && appUrl().startsWith('https://')) return true;
+    const message = startProblems[problem ?? 'APP_URL'] ?? 'Сервер ещё запускается. Попробуйте /start через минуту.';
+    return ctx.reply(`Привет! Бот Closer на связи. ${message}`).then(() => false);
+  };
   bot.command('start', async ctx => {
-    if (!await grant(ctx)) return;
-    await ctx.reply(`Привет! 💜\n\n${brand.name} — место, где можно найти друзей, близких по духу людей или встретить свою любовь.\n\nНеважно, насколько сложно тебе знакомиться в жизни. Здесь можно начать с одного лайка.`, {
-      reply_markup: new InlineKeyboard().webApp('Открыть приложение', appUrl()).row()
-        .url('Мой профиль', deepLink('profile')).text('Помощь', 'help').row()
-        .text('Правила сообщества', 'rules').row().url('Настройки уведомлений', deepLink('notifications')),
-    });
+    if (ctx.chat.type !== 'private' || !await available(ctx)) return;
+    try {
+      if (!await grant(ctx)) return;
+    } catch {
+      console.error('Closer could not register the Telegram user in PostgreSQL');
+      await ctx.reply('Бот Closer на связи. Сервис знакомства временно недоступен. Попробуйте /start позже.');
+      return;
+    }
+    try {
+      await ctx.reply(`Привет! 💜\n\n${brand.name} — место, где можно найти друзей, близких по духу людей или встретить свою любовь.\n\nНеважно, насколько сложно тебе знакомиться в жизни. Здесь можно начать с одного лайка.`, {
+        reply_markup: new InlineKeyboard().webApp('Открыть приложение', appUrl()).row()
+          .url('Мой профиль', deepLink('profile')).text('Помощь', 'help').row()
+          .text('Правила сообщества', 'rules').row().url('Настройки уведомлений', deepLink('notifications')),
+      });
+    } catch (error) {
+      if (!(error instanceof GrammyError) || error.error_code !== 400) throw error;
+      console.error('Telegram rejected the Mini App button in /start', telegramError(error));
+      await ctx.reply('Бот Closer на связи. Telegram пока не принимает кнопку Mini App. Проверьте HTTPS-адрес в Bothost и BotFather.');
+    }
   });
-  bot.on('message:write_access_allowed', async ctx => { await grant(ctx); });
-  bot.command('profile', ctx => ctx.reply('Твоя анкета в Mini App.', { reply_markup: routeButton('Мой профиль', 'profile') }));
-  bot.command('notifications', ctx => ctx.reply('Управляй уведомлениями в настройках.', { reply_markup: routeButton('Настройки уведомлений', 'notifications') }));
-  const help = (ctx: Context) => ctx.reply('Открой поддержку в приложении и напиши нам.', { reply_markup: routeButton('Помощь', 'support') });
+  bot.on('message:write_access_allowed', async ctx => { if (!getProblem()) await grant(ctx); });
+  bot.command('profile', async ctx => {
+    if (await available(ctx)) await ctx.reply('Твоя анкета в Mini App.', { reply_markup: routeButton('Мой профиль', 'profile') });
+  });
+  bot.command('notifications', async ctx => {
+    if (await available(ctx)) await ctx.reply('Управляй уведомлениями в настройках.', { reply_markup: routeButton('Настройки уведомлений', 'notifications') });
+  });
+  const help = async (ctx: Context) => {
+    if (await available(ctx)) await ctx.reply('Открой поддержку в приложении и напиши нам.', { reply_markup: routeButton('Помощь', 'support') });
+  };
   bot.command('help', help);
   bot.command('rules', ctx => ctx.reply(rules));
   bot.callbackQuery('help', async ctx => { await ctx.answerCallbackQuery(); await help(ctx); });
   bot.callbackQuery('rules', async ctx => { await ctx.answerCallbackQuery(); await ctx.reply(rules); });
-  bot.catch(err => console.error('Telegram update failed', err.error instanceof GrammyError ? err.error.error_code : 'internal'));
-  void (async () => {
-    await bot.api.setChatMenuButton({ menu_button: { type: 'web_app', text: brand.name, web_app: { url: appUrl() } } });
-    await bot.api.setMyCommands([
-      { command: 'start', description: 'Открыть Closer' }, { command: 'profile', description: 'Мой профиль' },
-      { command: 'help', description: 'Помощь' }, { command: 'rules', description: 'Правила сообщества' },
-      { command: 'notifications', description: 'Настройки уведомлений' },
-    ]);
-    await bot.start({ allowed_updates: ['message', 'callback_query'] });
-  })().catch(() => console.error('Telegram bot failed to start. Check token, App URL and existing webhook.'));
+  bot.catch(err => console.error('Telegram update failed', telegramError(err.error)));
+}
+
+export function startTelegram(bot: Bot, setProblem: (problem: string | null) => void = () => {}) {
+  let stopped = false;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  const poll = () => {
+    void bot.start({
+      allowed_updates: ['message', 'callback_query'],
+      onStart: identity => {
+        process.env.BOT_USERNAME = identity.username;
+        setProblem(null);
+        console.info(`Closer Telegram polling started as @${identity.username}`);
+        if (appUrl().startsWith('https://')) {
+          void bot.api.setChatMenuButton({ menu_button: { type: 'web_app', text: brand.name, web_app: { url: appUrl() } } })
+            .catch(error => console.error('Telegram rejected the Mini App menu button', telegramError(error)));
+        }
+        void bot.api.setMyCommands(commands)
+          .catch(error => console.error('Telegram could not set bot commands', telegramError(error)));
+      },
+    }).catch(error => {
+      const code = telegramError(error);
+      setProblem(code === 401 || code === 404 ? 'BOT_TOKEN' : code === 409 ? 'telegram_polling_conflict' : 'Telegram');
+      console.error('Closer Telegram polling failed', code);
+      if (!stopped && code !== 401 && code !== 404) retry = setTimeout(poll, 20_000);
+    });
+  };
+  poll();
+  return async () => {
+    stopped = true;
+    clearTimeout(retry);
+    if (bot.isRunning()) await bot.stop().catch(error => console.error('Telegram polling shutdown failed', telegramError(error)));
+  };
+}
+
+export function launchBot(getProblem: () => string | null, setTelegramProblem: (problem: string | null) => void) {
+  if (process.env.NODE_ENV === 'test') return () => {};
+  const token = process.env.BOT_TOKEN;
+  if (!token) {
+    if (process.env.NODE_ENV === 'production') {
+      setTelegramProblem('BOT_TOKEN');
+      console.error('Telegram polling disabled: BOT_TOKEN is missing');
+    }
+    return () => {};
+  }
+  const bot = new Bot(token);
+  registerBot(bot, getProblem);
+  const stopTelegram = startTelegram(bot, setTelegramProblem);
 
   let busy = false;
   const timer = setInterval(async () => {
-    if (busy) return;
+    if (busy || getProblem() || !bot.isInited()) return;
     busy = true;
     try {
       const now = new Date();
@@ -108,5 +187,5 @@ export function launchBot() {
     }
   }, 2400);
   timer.unref();
-  return () => { clearInterval(timer); if (bot.isRunning()) void bot.stop(); };
+  return () => { clearInterval(timer); return stopTelegram(); };
 }
