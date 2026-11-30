@@ -6,16 +6,18 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { privacy, rules, termsVersion } from '../../../config/catalog';
-import { db, limit, localAuth, lock, redis } from './db';
+import { db, limit, localAuth, redis } from './db';
 import { idSchema, messageSchema, preferencesSchema, profileSchema, reportSchema, settingsSchema } from './contracts';
 import { parse, hashToken } from './security';
-import { authenticate, beginSession, cookieName, sessionSeconds, tokenFromCookie, type Actor } from './session';
+import { authenticate, beginSession, cookieName, sessionSeconds, tokenFromCookie, unlockAdmin, type Actor } from './session';
 import * as profile from './profiles';
 import * as relationship from './relationships';
 import * as chat from './chat';
 import * as media from './media';
 import * as admin from './admin';
-import { emitUser, revokeSockets } from './realtime';
+import * as support from './support';
+import { deleteAccount } from './accounts';
+import { revokeSockets } from './realtime';
 
 type Authorized = Request & { actor: Actor };
 const id = (value: string) => parse(idSchema, value);
@@ -90,24 +92,7 @@ export class ApiController {
   @Delete('me')
   async deleteAccount(@Req() req: Authorized, @Res({ passthrough: true }) res: Response, @Body() body: unknown) {
     parse(z.object({ confirm: z.literal(true) }), body);
-    const userId = req.actor.id;
-    const peers = await db.$transaction(async tx => {
-      await lock(tx, `profile:${userId}`);
-      const [assets, chats] = await Promise.all([
-        tx.asset.findMany({ where: { ownerId: userId }, select: { objectKey: true } }),
-        tx.conversation.findMany({ where: { OR: [{ aId: userId }, { bId: userId }] }, select: { aId: true, bId: true } }),
-      ]);
-      await tx.mediaDeletion.createMany({ data: assets, skipDuplicates: true });
-      await tx.report.deleteMany({ where: { OR: [{ fromId: userId }, { toId: userId }] } });
-      await tx.auditLog.updateMany({ where: { actorId: userId }, data: { actorId: null } });
-      await tx.auditLog.updateMany({ where: { target: userId }, data: { target: null } });
-      await tx.moderationAction.deleteMany({ where: { OR: [{ actorId: userId }, { subjectId: userId }] } });
-      await tx.notification.deleteMany({ where: { sourceId: userId } });
-      await tx.user.delete({ where: { id: userId } });
-      return chats.map(v => v.aId === userId ? v.bId : v.aId);
-    });
-    revokeSockets(userId);
-    peers.forEach(peer => emitUser(peer, 'refresh'));
+    await deleteAccount(req.actor.id);
     res.clearCookie(cookieName, sessionCookie);
     return { ok: true };
   }
@@ -201,7 +186,7 @@ export class ApiController {
   @UseGuards(UploadGuard)
   @UseInterceptors(FileInterceptor('file', { limits: { files: 1, fileSize: media.maxImageSize, fields: 0 } }))
   async upload(@Req() req: Authorized, @UploadedFile() file: Express.Multer.File | undefined, @Param('purpose') purpose: string) {
-    const kind = parse(z.enum(['PROFILE', 'MESSAGE']), purpose);
+    const kind = parse(z.enum(['PROFILE', 'MESSAGE', 'SUPPORT']), purpose);
     if (!file || !media.imageTypes.includes(file.mimetype)) throw new BadRequestException('Выберите фото JPEG, PNG или WebP');
     return media.storeImage(req.actor.id, kind, file.buffer, file.mimetype);
   }
@@ -261,6 +246,11 @@ export class ApiController {
     return chat.changeChat(req.actor.id, id(cid), parse(z.object({ pinned: z.boolean(), muted: z.boolean() }).partial(), body));
   }
 
+  @Delete('chats/:cid')
+  deleteChat(@Req() req: Authorized, @Param('cid') cid: string) {
+    return chat.clearChat(req.actor.id, id(cid));
+  }
+
   @Get('chats/:cid/contact')
   contact(@Req() req: Authorized, @Param('cid') cid: string) { return chat.contacts(req.actor.id, id(cid)); }
 
@@ -272,19 +262,38 @@ export class ApiController {
 
   @Get('support')
   support(@Req() req: Authorized) {
-    return db.supportTicket.findMany({ where: { userId: req.actor.id }, take: 24, orderBy: { createdAt: 'desc' } });
+    return support.listTickets(req.actor.id);
   }
 
   @Post('support')
   async askSupport(@Req() req: Authorized, @Body() body: unknown) {
     await limit(`support:${req.actor.id}`, 5, 86400);
-    return db.supportTicket.create({ data: { userId: req.actor.id, text: parse(z.object({ text: shortText(2000, 5) }), body).text } });
+    return support.createTicket(req.actor.id, parse(z.object({
+      text: shortText(2000, 5), kind: z.enum(['QUESTION', 'BUG', 'IDEA']).default('QUESTION'), assetId: idSchema.optional(),
+    }), body));
   }
 }
 
 @Controller('api/admin')
 @UseGuards(SessionGuard)
 export class AdminController {
+  @Post('unlock') @HttpCode(200)
+  unlock(@Req() req: Authorized, @Body() body: unknown) {
+    return unlockAdmin(req.actor, tokenFromCookie(req.headers.cookie)!, parse(z.object({ password: z.string().min(1).max(256) }), body).password);
+  }
+  @Get('support/:sid/media')
+  async supportMedia(@Req() req: Authorized, @Param('sid') sid: string, @Res() res: Response) {
+    admin.requireRole(req.actor);
+    const bytes = await media.openSupportImage(req.actor, id(sid));
+    res.set('Cache-Control', 'private, no-store').type('image/webp').send(Buffer.from(bytes));
+  }
+  @Delete('users/:target')
+  async removeUser(@Req() req: Authorized, @Param('target') target: string, @Body() body: unknown) {
+    admin.requireRole(req.actor, true);
+    const value = parse(z.object({ confirm: z.literal(true), reason: shortText(500, 3) }), body);
+    await deleteAccount(id(target), { actorId: req.actor.id, reason: value.reason });
+    return { ok: true };
+  }
   @Get('stats') stats(@Req() req: Authorized) { return admin.stats(req.actor); }
   @Get('users') users(@Req() req: Authorized, @Query('search') search?: string, @Query('offset') page?: string) {
     return admin.listAdminUsers(req.actor, parse(shortText(100, 0), search ?? ''), offset(page));

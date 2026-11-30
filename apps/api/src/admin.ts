@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { db, type Db } from './db';
 import { card, eligibleUser, userCardInclude } from './profiles';
 import { revokeSockets, emitUser } from './realtime';
-import type { Actor } from './session';
+import { isAdminOwner, type Actor } from './session';
 
 export function requireRole(actor: Actor, adminOnly = false) {
   if (!actor.role || (adminOnly && actor.role.role !== 'ADMIN')) throw new ForbiddenException('Недостаточно прав');
@@ -46,7 +46,7 @@ export async function moderate(actor: Actor, target: string, value: z.output<typ
   const result = await db.$transaction(async tx => {
     const user = await tx.user.findUnique({ where: { id: target }, include: { role: true } });
     if (!user) throw new NotFoundException('Аккаунт недоступен');
-    if (user.role && (user.role.role === 'ADMIN' || actor.role?.role !== 'ADMIN')) throw new ForbiddenException('Нельзя модерировать эту роль');
+    if (isAdminOwner(user.telegramId) || (user.role?.role === 'MODERATOR' && actor.role?.role !== 'ADMIN')) throw new ForbiddenException('Нельзя модерировать эту роль');
     const { action, reason } = value;
     if (action === 'BAN' || action === 'TEMP_BAN' || action === 'UNBAN') {
       await tx.user.update({

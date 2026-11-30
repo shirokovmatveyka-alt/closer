@@ -5,6 +5,7 @@ export const ru = {
     likes: 'Симпатии',
     chats: 'Чаты',
     profile: 'Профиль',
+    more: 'Ещё',
   },
   navigation: {
     mobile: 'Нижняя навигация',

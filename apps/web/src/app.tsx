@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { ChevronDown, CircleHelp, Compass, Heart, MapPin, MessageCircle, Moon, Send, Sun, UserRound, UsersRound } from 'lucide-react';
+import { ChevronDown, CircleHelp, Compass, Heart, MapPin, MessageCircle, Moon, MoreHorizontal, Send, Sun, UserRound, UsersRound } from 'lucide-react';
 import { io, type Socket } from 'socket.io-client';
 import brand from '../../../config/brand.json';
 import { api, ApiError, errorMessage } from './api';
@@ -18,10 +18,11 @@ const Relations = lazy(() => import('./relations'));
 const ChatList = lazy(() => import('./chats').then(module => ({ default: module.ChatList })));
 const ChatRoom = lazy(() => import('./chats').then(module => ({ default: module.ChatRoom })));
 const Admin = lazy(() => import('./admin'));
+const More = lazy(() => import('./more'));
 
 const navigation = [
   { id: 'discover', icon: Compass }, { id: 'friends', icon: UsersRound },
-  { id: 'likes', icon: Heart }, { id: 'chats', icon: MessageCircle }, { id: 'profile', icon: UserRound },
+  { id: 'likes', icon: Heart }, { id: 'chats', icon: MessageCircle }, { id: 'profile', icon: UserRound }, { id: 'more', icon: MoreHorizontal },
 ] as const;
 const allowedTabs = navigation.map(v => v.id);
 const devAccounts: [DevUser, string][] = [['sasha', 'Саша'], ['alina', 'Алина'], ['new', 'Новая анкета'], ['moderator', 'Модератор']];
@@ -233,7 +234,7 @@ export default function App() {
       action={phase !== 'deleted' && botUsername ? <a className="primary" href={`https://t.me/${botUsername}`}>Открыть бота</a> : undefined} />
       {local && <div className="surface local-entry"><b>Локальная разработка</b><p>Тестовые учётные записи</p><div className="chip-set">{devAccounts.map(([id, name]) => <button key={id} className="chip" onClick={() => void boot(id)}>{name}</button>)}</div></div>}
     </div></main>;
-  if (adminPage) return <Suspense fallback={<Splash />}><Admin me={me} notice={notice} /><Feedback message={message} /></Suspense>;
+  if (adminPage) return <Suspense fallback={<Splash />}><Admin me={me} notice={notice} changed={setMe} /><Feedback message={message} /></Suspense>;
   if (!me.profile || !me.username) return <>
     <Suspense fallback={<Splash />}><ProfileForm me={me} tags={tags} saved={setMe} notice={notice} retry={() => boot(undefined, false)} /></Suspense>
     <div className="local-shortcut">
@@ -274,6 +275,7 @@ export default function App() {
               {(id === 'friends' || id === 'likes') && <Relations kind={id} start={id === 'friends' && depth === 'friends_incoming' ? 'incoming' : undefined} version={version + feedVersion} notice={notice} details={profile => details(profile, id === 'friends')} friend={friend} matched={matched} openChat={openChat} goDiscover={() => go('discover')} test={test} />}
               {id === 'chats' && <><div hidden={!!cid}><ChatList socket={socket} version={version} notice={notice} open={openChat} discover={() => go('discover')} /></div>
                 {cid && <ChatRoom key={cid} cid={cid} active={tab === 'chats'} me={me} socket={socket} version={version} notice={notice} close={closeChat} safety={safety} refreshed={refreshed} />}</>}
+              {id === 'more' && <More me={me} section={settings} />}
               {id === 'profile' && (editing ? <ProfileForm me={me} tags={tags} saved={value => { setMe(value); setEditing(false); notice('Анкета обновлена'); }} notice={notice} close={() => setEditing(false)} retry={() => boot(undefined, false)} /> : <Profile me={me} edit={() => setEditing(true)} preview={profile => setOverlay({ kind: 'preview', profile })} filter={filter} section={settings} test={test} />)}
             </motion.div>
           </Suspense>

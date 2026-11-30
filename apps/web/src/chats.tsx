@@ -66,10 +66,11 @@ export function ChatRoom({ cid, me, socket, version, notice, close, safety, refr
   const [paging, setPaging] = useState(false);
   const [connection, setConnection] = useState(Boolean(socket?.connected));
   const [typing, setTyping] = useState(false);
-  const [menu, setMenu] = useState<'options' | 'contact' | 'icebreakers' | 'message' | ''>('');
+  const [menu, setMenu] = useState<'options' | 'contact' | 'icebreakers' | 'message' | 'deleteMessage' | 'deleteChat' | ''>('');
   const [options, setOptions] = useState<ChatOptions>({ pinned: false, muted: false });
   const [contact, setContact] = useState<Contact>();
   const [contactBusy, setContactBusy] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [changing, setChanging] = useState<Message>();
   const [reply, setReply] = useState<Message>();
   const [editing, setEditing] = useState<Message>();
@@ -89,9 +90,12 @@ export function ChatRoom({ cid, me, socket, version, notice, close, safety, refr
   const stick = useRef(true);
   const destroyed = useRef(false);
   const baseline = useRef(false);
+  const cutoff = useRef<string | null>(null);
 
   const merge = useCallback((incoming: Message[]) => {
-    setItems(list => [...new Map([...list, ...incoming].map(m => [m.clientId, m])).values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt)));
+    setItems(list => [...new Map([...list, ...incoming].map(m => [m.clientId, m])).values()]
+      .filter(message => message.pending || !cutoff.current || message.createdAt > cutoff.current)
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt)));
   }, []);
   const mark = useCallback((last?: Message) => {
     if (!active || !last || last.senderId === me.id || last.pending || document.visibilityState !== 'visible' || seen.current === last.id) return;
@@ -102,7 +106,16 @@ export function ChatRoom({ cid, me, socket, version, notice, close, safety, refr
     try {
       const history = await api<History>(`/chats/${cid}/messages`);
       if (destroyed.current) return;
-      setPeer(history.peer); setReceipt(history.receipt); if (!baseline.current) { setNext(history.next); baseline.current = true; } setError('');
+      if (history.clearedAt && (!cutoff.current || history.clearedAt > cutoff.current)) {
+        cutoff.current = history.clearedAt;
+        if (baseline.current) {
+          queue.current.clear();
+          setItems([]); setEditing(undefined); setReply(undefined); setPhoto(undefined); setDraft('');
+        }
+        setNext(history.next);
+      }
+      if (!baseline.current) { setNext(history.next); baseline.current = true; }
+      setPeer(history.peer); setReceipt(history.receipt); setError('');
       merge(history.items);
       mark(history.items.findLast(m => m.senderId !== me.id));
     } catch (e) {
@@ -150,12 +163,19 @@ export function ChatRoom({ cid, me, socket, version, notice, close, safety, refr
       typingTimer.current = setTimeout(() => setTyping(false), 2500);
     };
     const contactEvent = (v: { conversationId: string }) => { if (v.conversationId === cid) void refreshContact(); };
+    const cleared = (v: { conversationId: string }) => {
+      if (v.conversationId !== cid) return;
+      localStorage.removeItem(draftKey);
+      close();
+    };
+    socket.on('chat-cleared', cleared);
     socket.on('message', incoming).on('receipt', status).on('typing', typingEvent).on('contact', contactEvent).on('connect', connected).on('disconnect', disconnected);
     setConnection(socket.connected);
     return () => {
+      socket.off('chat-cleared', cleared);
       socket.off('message', incoming).off('receipt', status).off('typing', typingEvent).off('contact', contactEvent).off('connect', connected).off('disconnect', disconnected);
     };
-  }, [socket, cid, merge, mark, load, refreshContact]);
+  }, [socket, cid, merge, mark, load, refreshContact, close, draftKey]);
 
   function editDraft(text: string) {
     setDraft(text);
@@ -221,9 +241,19 @@ export function ChatRoom({ cid, me, socket, version, notice, close, safety, refr
     catch (e) { notice(errorMessage(e)); } finally { setContactBusy(false); }
   }
   async function removeMessage() {
-    if (!changing) return;
+    if (!changing || deleting) return;
+    setDeleting(true);
     try { merge([await api<Message>(`/chats/${cid}/messages/${changing.id}`, 'DELETE')]); setMenu(''); refreshed(); }
-    catch (e) { notice(errorMessage(e)); }
+    catch (e) { notice(errorMessage(e)); } finally { setDeleting(false); }
+  }
+  async function removeChat() {
+    if (deleting) return;
+    setDeleting(true);
+    try {
+      await api(`/chats/${cid}`, 'DELETE');
+      localStorage.removeItem(draftKey);
+      close(); refreshed(); notice('Диалог удалён у тебя');
+    } catch (e) { notice(errorMessage(e)); } finally { setDeleting(false); }
   }
   function choosePrompt(text: string) { setDraft(text); setMenu(''); requestAnimationFrame(() => input.current?.focus()); }
   const common = peer?.interests.filter(tag => tag.common) ?? [];
@@ -286,13 +316,24 @@ export function ChatRoom({ cid, me, socket, version, notice, close, safety, refr
       <ToggleRow label="Отключить уведомления" checked={options.muted} change={muted => updateOptions({ muted })} />
       <button className="secondary" onClick={() => setMenu('contact')}><Link2 size={17} />Обменяться Telegram</button>
       <button className="secondary" onClick={() => setMenu('icebreakers')}><Sparkles size={17} />Темы для общения</button>
+      <button className="danger" onClick={() => setMenu('deleteChat')}><Trash2 size={17} />Удалить диалог</button>
       <div className="inline-actions"><button className="text-button" onClick={() => { setMenu(''); safety('report', peer); }}><Flag size={17} />Пожаловаться</button><button className="text-button danger-text" onClick={() => { setMenu(''); safety('block', peer); }}><ShieldOff size={17} />Заблокировать</button></div>
     </div></Sheet>}
     {menu === 'message' && changing && <Sheet title="Сообщение" close={() => setMenu('')}><div className="form-stack">
       <button className="secondary" onClick={() => { setReply(changing); setEditing(undefined); setMenu(''); input.current?.focus(); }}><Reply size={17} />Ответить</button>
       {changing.senderId === me.id ? <><button className="secondary" onClick={() => { setEditing(changing); setDraft(changing.text); setReply(undefined); setMenu(''); input.current?.focus(); }}><Pencil size={17} />Редактировать</button>
-        <button className="danger" onClick={removeMessage}><Trash2 size={17} />Удалить сообщение</button></> : <button className="secondary" onClick={() => { setMenu(''); safety('report', peer, [changing.id]); }}><Flag size={17} />Пожаловаться на сообщение</button>}
+        <button className="danger" onClick={() => setMenu('deleteMessage')}><Trash2 size={17} />Удалить сообщение</button></> : <button className="secondary" onClick={() => { setMenu(''); safety('report', peer, [changing.id]); }}><Flag size={17} />Пожаловаться на сообщение</button>}
     </div></Sheet>}
+    {menu === 'deleteChat' && <Sheet title="Удалить диалог у себя" close={() => setMenu('')}>
+      <div className="form-stack"><p>Диалог и его история исчезнут у тебя. У собеседника история сохранится. С новым сообщением диалог снова появится в списке.</p>
+        <button className="danger" disabled={deleting} onClick={removeChat}>Удалить у себя</button>
+      </div>
+    </Sheet>}
+    {menu === 'deleteMessage' && changing && <Sheet title="Удалить сообщение у всех" close={() => setMenu('')}>
+      <div className="form-stack"><p>Текст и фото этого сообщения исчезнут в обеих версиях диалога.</p>
+        <button className="danger" disabled={deleting} onClick={removeMessage}>Удалить у всех</button>
+      </div>
+    </Sheet>}
     {menu === 'contact' && <Sheet title="Поделиться Telegram" close={() => { setConfirmContact(false); setMenu(''); }}><div className="form-stack">
       <div className="welcome-tile"><Link2 /><div><b>Вы решаете, когда поделиться</b><p>После раскрытия контакта собеседник сможет его сохранить.</p></div></div>
       {contact?.username && <button className="primary" onClick={() => telegramLink(contact.username!)}>Открыть в Telegram · @{contact.username}</button>}

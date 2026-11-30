@@ -1,5 +1,6 @@
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
-import { db, localAuth, redis } from './db';
+import { db, limit, localAuth, redis } from './db';
 import { generateSession, hashToken, isBanned, verifyInitData } from './security';
 
 export const devIds = { sasha: -910001n, alina: -910002n, new: -910099n, moderator: -910098n } as const;
@@ -7,6 +8,28 @@ export type DevAccount = keyof typeof devIds;
 export type Actor = Awaited<ReturnType<typeof authenticate>>;
 export const cookieName = 'closer_session';
 export const sessionSeconds = 86_400;
+const elevationSeconds = 1800;
+
+export function isAdminOwner(telegramId: bigint) {
+  const configured = process.env.ADMIN_TELEGRAM_ID?.trim();
+  return Boolean(configured && configured === telegramId.toString());
+}
+
+function elevationKey(token: string, password: string) {
+  return 'closer:admin:' + createHmac('sha256', password).update(token).digest('hex');
+}
+
+export async function unlockAdmin(actor: Actor, token: string, password: string) {
+  const expected = process.env.ADMIN_PASSWORD;
+  if (!isAdminOwner(actor.telegramId) || !expected || expected.length < 12) throw new ForbiddenException('Доступ владельца не настроен');
+  await limit(`admin-unlock:${actor.id}`, 8, 900);
+  if (!timingSafeEqual(Buffer.from(hashToken(password), 'hex'), Buffer.from(hashToken(expected), 'hex'))) {
+    throw new ForbiddenException('Неверный пароль панели');
+  }
+  await redis.set(elevationKey(token, expected), '1', 'EX', elevationSeconds);
+  await db.auditLog.create({ data: { actorId: actor.id, action: 'UNLOCK_ADMIN' } });
+  return { ok: true };
+}
 
 export function tokenFromCookie(cookie?: string) {
   return cookie?.split(';').map(part => part.trim()).find(part => part.startsWith(cookieName + '='))?.slice(cookieName.length + 1);
@@ -22,7 +45,13 @@ export async function authenticate(token?: string) {
   if (isBanned(session.user)) throw new ForbiddenException('Доступ к аккаунту ограничен');
   const recent = await redis.set(`closer:active:${session.userId}`, '1', 'EX', 120, 'NX');
   if (recent) await db.user.updateMany({ where: { id: session.userId }, data: { activeAt: new Date() } });
-  return session.user;
+  const user = session.user;
+  const password = process.env.ADMIN_PASSWORD;
+  if (isAdminOwner(user.telegramId)) {
+    const elevated = password && password.length >= 12 && await redis.get(elevationKey(token, password));
+    return { ...user, role: elevated ? { userId: user.id, role: 'ADMIN' } : null };
+  }
+  return { ...user, role: user.role?.role === 'MODERATOR' ? user.role : null };
 }
 
 export async function beginSession(initData: string | undefined, devUser: DevAccount | undefined, previous?: string) {
@@ -50,9 +79,8 @@ export async function beginSession(initData: string | undefined, devUser: DevAcc
     where: { telegramId }, create: { telegramId, ...data, settings: { create: { notifications: [] } } }, update: data,
   });
   if (isBanned(user)) throw new ForbiddenException('Доступ к аккаунту ограничен');
-  const administrators = (process.env.ADMIN_TELEGRAM_IDS ?? '').split(',').map(id => id.trim());
-  if ((initData && administrators.includes(telegramId.toString())) || (!initData && devUser === 'moderator')) {
-    const role = initData ? 'ADMIN' : 'MODERATOR';
+  if (!initData && devUser === 'moderator') {
+    const role = 'MODERATOR';
     await db.adminRole.upsert({ where: { userId: user.id }, create: { userId: user.id, role }, update: { role } });
   }
   const token = generateSession();

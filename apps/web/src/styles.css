@@ -528,7 +528,7 @@ dialog .sheet-inner { overscroll-behavior: contain }
   .deck-hint { margin-top: 4px }
   .discover-rail { grid-template-columns: minmax(0,1fr); gap: 8px; margin-top: 1px }
   .daily-card { min-height: 155px }
-  .tabbar { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); position: fixed; z-index: 5; bottom: 0; inset-inline: 0; padding: 5px 4px calc(5px + var(--safe-bottom)); background: var(--surface); border-top: 1px solid var(--line); box-shadow: 0 -4px 15px #36204e0a }
+  .tabbar { display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); position: fixed; z-index: 5; bottom: 0; inset-inline: 0; padding: 5px 4px calc(5px + var(--safe-bottom)); background: var(--surface); border-top: 1px solid var(--line); box-shadow: 0 -4px 15px #36204e0a }
   .tabbar button { display: grid; justify-items: center; align-content: center; gap: 3px; min-width: 0; height: 46px; color: var(--muted); position: relative; border-radius: 9px }
   .tabbar button.active { color: var(--accent-ink) }
   .tabbar .tab-active { width: 40px; height: 25px; border-radius: 8px; top: 2px; left: calc(50% - 20px) }
@@ -567,3 +567,37 @@ dialog .sheet-inner { overscroll-behavior: contain }
 .local-shortcut { display: flex; gap: 8px }
 
 .deck-actions .friendship-action svg { fill: none }
+
+.more-columns { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; align-items: start }
+.more-card { overflow: hidden }
+.more-card h2 { padding: 14px 14px 4px; font-size: 19px; font-weight: 800 }
+.more-row { display: grid; width: 100%; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: 11px; padding: 11px 13px; text-align: left; min-height: 64px; color: var(--text); transition: background-color .18s }
+.more-row + .more-row { border-top: 1px solid var(--line) }
+.more-row:hover { background: var(--surface-soft) }
+.more-row-icon { display: grid; place-items: center; width: 37px; height: 37px; border-radius: 12px; background: var(--accent-light); color: var(--accent-ink) }
+.more-row strong, .more-row small { display: block; overflow-wrap: anywhere }
+.more-row small { margin-top: 3px; color: var(--muted); font-size: 12px }
+.more-row > svg { color: var(--muted) }
+.faq-list { display: grid; gap: 8px }
+.faq-item { background: var(--surface-soft); border: 1px solid var(--line); border-radius: 13px }
+.faq-item button { width: 100%; min-height: 47px; padding: 10px 12px; display: flex; align-items: center; justify-content: space-between; gap: 12px; font-weight: 750; text-align: left }
+.faq-item button svg { flex: none; color: var(--accent-ink); transition: transform .22s ease }
+.faq-item button[aria-expanded="true"] svg { transform: rotate(180deg) }
+.faq-answer { overflow: hidden }
+.faq-answer p { color: var(--muted); padding: 0 12px 12px; line-height: 1.45 }
+.feedback-segments { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 3px; background: var(--surface-soft); border: 1px solid var(--line); padding: 3px; border-radius: 12px }
+.feedback-segments button { display: flex; justify-content: center; align-items: center; gap: 4px; position: relative; isolation: isolate; min-height: 38px; font-weight: 800 }
+.feedback-segments button[aria-pressed="true"] { color: var(--accent-ink) }
+.feedback-segment-active { position: absolute; inset: 0; background: var(--accent-light); border: 1px solid var(--accent-border); border-radius: 9px; z-index: -1 }
+.form-stack .feedback-attach, .feedback-photo { position: relative; display: grid; place-content: center; justify-items: center; width: 94px; height: 78px; border: 1px dashed var(--accent-border); border-radius: 13px; background: var(--accent-softer); color: var(--accent-ink); overflow: hidden }
+.feedback-attach input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: pointer }
+.feedback-photo img { width: 94px; height: 78px; object-fit: cover }
+.feedback-photo .icon-button { position: absolute; top: 4px; right: 4px; width: 27px; height: 27px }
+.feedback-photo svg { width: 15px }
+.feedback-history-photo { display: block; max-width: min(100%, 180px); max-height: 145px; object-fit: cover; border-radius: 8px; margin: 7px 0 }
+.admin-password { width: min(100%, 390px); margin: auto; text-align: left }
+.admin-password h1 { font-size: 24px; font-weight: 800 }
+@media (max-width: 640px) {
+  .more-columns { grid-template-columns: minmax(0,1fr) }
+}
+@media (max-width: 350px) { .tabbar .nav-label { font-size: 8px } }

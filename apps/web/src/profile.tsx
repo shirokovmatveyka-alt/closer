@@ -6,6 +6,7 @@ import {
 import { notificationTypes, privacy, rules } from '../../../config/catalog';
 import { api, errorMessage } from './api';
 import { requestPermission } from './telegram';
+import { SupportFeedback } from './feedback';
 import { Avatar, Empty, Heading, Sheet, ToggleRow } from './ui';
 import type { Card, Me, Page, Section, Settings, Theme } from './types';
 import type { Notice, PersonAction } from './discover';
@@ -58,30 +59,26 @@ export default function Profile({ me, edit, preview, filter, section, test }: { 
       </section>
       <section className="surface profile-panel form-stack"><h2>Настройки</h2><div className="menu-list">
         {items.map(({ id, label, icon: Icon }) => <button key={id} onClick={() => section(id)}><Icon size={19} />{label}<ChevronRight size={16} /></button>)}
-        {me.role && <a href="/admin"><ShieldCheck size={19} />Панель модерации<ArrowDownRight size={16} /></a>}
+        {(me.role || me.adminOwner) && <a href="/admin"><ShieldCheck size={19} />Панель модерации<ArrowDownRight size={16} /></a>}
       </div></section>
     </div>
   </div>;
 }
 
-type Ticket = { id: string; text: string; reply: string | null; createdAt: string };
 type Blocked = { id: string; firstName: string };
 export function ProfileSettings({ section, me, changed, close, notice, deleted }: { section: Section; me: Me; changed: (value: Me) => void; close: () => void; notice: Notice; deleted: () => void }) {
   const settings = me.settings ?? defaults;
   const [busy, setBusy] = useState(false);
-  const [tickets, setTickets] = useState<Ticket[]>([]);
   const [blocks, setBlocks] = useState<Page<Blocked>>({ items: [], next: null });
-  const [text, setText] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [allowPending, setAllowPending] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [refresh, setRefresh] = useState(0);
-  const title = items.find(item => item.id === section)!.label;
+  const title = section === 'feedback' ? 'Сообщить о баге или предложить идею' : items.find(item => item.id === section)!.label;
 
   useEffect(() => {
     let active = true;
     setLoadError('');
-    if (section === 'support') void api<Ticket[]>('/support').then(v => { if (active) setTickets(v); }).catch(e => { if (active) setLoadError(errorMessage(e)); });
     if (section === 'blocked') void api<Page<Blocked>>('/blocks').then(v => { if (active) setBlocks(v); }).catch(e => { if (active) setLoadError(errorMessage(e)); });
     return () => { active = false; };
   }, [section, refresh]);
@@ -108,11 +105,6 @@ export function ProfileSettings({ section, me, changed, close, notice, deleted }
         await new Promise(resolve => setTimeout(resolve, 450));
       }
     } catch (e) { notice(errorMessage(e)); } finally { setBusy(false); }
-  }
-  async function sendTicket(e: React.FormEvent) {
-    e.preventDefault(); setBusy(true);
-    try { const ticket = await api<Ticket>('/support', 'POST', { text }); setTickets(t => [ticket, ...t]); setText(''); notice('Обращение отправлено'); }
-    catch (e) { notice(errorMessage(e)); } finally { setBusy(false); }
   }
   async function unblock(id: string) {
     setBusy(true);
@@ -147,10 +139,7 @@ export function ProfileSettings({ section, me, changed, close, notice, deleted }
       {blocks.items.map(b => <div className="toggle-row" key={b.id}><strong>{b.firstName}</strong><button className="secondary" disabled={busy} onClick={() => unblock(b.id)}>Разблокировать</button></div>)}
       {blocks.next !== null && <button className="secondary" onClick={async () => { try { const v = await api<Page<Blocked>>(`/blocks?offset=${blocks.next}`); setBlocks(b => ({ items: [...b.items, ...v.items], next: v.next })); } catch (e) { notice(errorMessage(e)); } }}>Ещё</button>}
     </div>}
-    {section === 'support' && <div className="form-stack">
-      <form className="form-stack" onSubmit={sendTicket}><label>Чем помочь?<textarea value={text} onChange={e => setText(e.target.value)} rows={4} minLength={5} maxLength={2000} required /></label><button className="primary" disabled={busy}>Отправить обращение</button></form>
-      {tickets.map(t => <article className="ticket" key={t.id}><small>{new Date(t.createdAt).toLocaleDateString('ru')}</small><p className="wrapped-text">{t.text}</p><b>{t.reply ? 'Ответ поддержки' : 'Ожидает ответа'}</b>{t.reply && <p className="wrapped-text">{t.reply}</p>}</article>)}
-    </div>}
+    {(section === 'support' || section === 'feedback') && <SupportFeedback forFeedback={section === 'feedback'} notice={notice} />}
     {section === 'legal' && <div className="form-stack"><h3>Правила сообщества</h3><p>{rules}</p><h3>Политика конфиденциальности</h3><p>{privacy}</p></div>}
     {section === 'account' && <div className="form-stack"><div className="welcome-tile"><Pause /><div><b>Удалить аккаунт</b><p>Имя, анкета, фотографии и диалоги будут удалены. Восстановить аккаунт нельзя.</p></div></div>
       <label className="check-label"><input type="checkbox" checked={confirmDelete} onChange={e => setConfirmDelete(e.target.checked)} />Подтверждаю удаление аккаунта</label>

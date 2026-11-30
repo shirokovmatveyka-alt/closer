@@ -3,6 +3,7 @@ import brand from '../../../config/brand.json';
 import { rules } from '../../../config/catalog';
 import { db } from './db';
 import { isBanned } from './security';
+import { isAdminOwner } from './session';
 
 const appUrl = () => (process.env.APP_URL ?? '').replace(/\/$/, '');
 function deepLink(route: string) {
@@ -60,6 +61,15 @@ export function registerBot(bot: Bot, getProblem: () => string | null) {
     const message = startProblems[problem ?? 'APP_URL'] ?? 'Сервер ещё запускается. Попробуйте /start через минуту.';
     return ctx.reply(`Привет! Бот Closer на связи. ${message}`).then(() => false);
   };
+  bot.command('admin', async ctx => {
+    if (ctx.chat.type !== 'private' || !ctx.from || !isAdminOwner(BigInt(ctx.from.id)) || !await available(ctx)) return;
+    await ctx.reply('Открой панель Closer и введи пароль внутри приложения.', {
+      reply_markup: new InlineKeyboard().webApp('Открыть панель', `${appUrl()}/admin`),
+    });
+  });
+  bot.command('myid', async ctx => {
+    if (ctx.chat.type === 'private' && ctx.from) await ctx.reply(`Твой Telegram ID — ${ctx.from.id}`);
+  });
   bot.command('start', async ctx => {
     if (ctx.chat.type !== 'private' || !await available(ctx)) return;
     try {
@@ -165,7 +175,7 @@ export function launchBot(getProblem: () => string | null, setTelegramProblem: (
         ] } });
         const source = item.sourceId ? await db.user.findUnique({ where: { id: item.sourceId } }) : null;
         const muted = item.type === 'MESSAGE' && await db.conversationMember.findFirst({
-          where: { userId: item.userId, conversationId: item.route.slice(5), muted: true },
+          where: { userId: item.userId, conversationId: item.route.slice(5), OR: [{ muted: true }, { hidden: true }] },
         });
         const recipient = await db.user.findUnique({ where: { id: item.userId }, include: { settings: true } });
         if (!recipient?.canMessage || isBanned(recipient) || !recipient.settings?.notifications.includes(item.type)

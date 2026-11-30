@@ -3,7 +3,7 @@ import { BadRequestException, NotFoundException, PayloadTooLargeException } from
 import { CreateBucketCommand, DeleteObjectsCommand, GetObjectCommand, HeadBucketCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import sharp from 'sharp';
 import { db, localAuth, lock } from './db';
-import { allowedChat } from './chat';
+import { allowedChat, chatMember } from './chat';
 import { isBanned } from './security';
 import type { Actor } from './session';
 import { storageConfig } from './service-config';
@@ -38,7 +38,7 @@ async function erase(key: string) {
   if (response.Errors?.length) throw new Error('Failed to delete media');
 }
 
-export async function storeImage(ownerId: string, purpose: 'PROFILE' | 'MESSAGE', buffer: Buffer, mime: string) {
+export async function storeImage(ownerId: string, purpose: 'PROFILE' | 'MESSAGE' | 'SUPPORT', buffer: Buffer, mime: string) {
   if (buffer.length > maxImageSize) throw new PayloadTooLargeException('Фото должно весить до 12 МБ');
   let original: Buffer, thumbnail: Buffer;
   try {
@@ -62,7 +62,7 @@ export async function storeImage(ownerId: string, purpose: 'PROFILE' | 'MESSAGE'
     await lock(tx, `profile:${ownerId}`);
     const owner = await tx.user.findUnique({ where: { id: ownerId } });
     if (!owner || isBanned(owner)) throw new NotFoundException('Аккаунт недоступен');
-    const pending = await tx.asset.count({ where: { ownerId, photo: null, attachment: null } });
+    const pending = await tx.asset.count({ where: { ownerId, photo: null, attachment: null, supportTicket: null } });
     if (pending >= 24) throw new BadRequestException('Удалите лишние черновики фотографий');
     const asset = await tx.asset.create({ data: { ownerId, objectKey, purpose } });
     await tx.mediaDeletion.delete({ where: { objectKey } });
@@ -73,9 +73,9 @@ export async function storeImage(ownerId: string, purpose: 'PROFILE' | 'MESSAGE'
 export async function deleteDraft(ownerId: string, id: string) {
   return db.$transaction(async tx => {
     await lock(tx, `profile:${ownerId}`);
-    const asset = await tx.asset.findFirst({ where: { id, ownerId, photo: null, attachment: null } });
+    const asset = await tx.asset.findFirst({ where: { id, ownerId, photo: null, attachment: null, supportTicket: null } });
     if (!asset) throw new NotFoundException('Черновик недоступен');
-    const deleted = await tx.asset.deleteMany({ where: { id, photo: null, attachment: null } });
+    const deleted = await tx.asset.deleteMany({ where: { id, photo: null, attachment: null, supportTicket: null } });
     if (!deleted.count) throw new NotFoundException('Черновик уже используется');
     await tx.mediaDeletion.create({ data: { objectKey: asset.objectKey } });
     return { ok: true };
@@ -91,6 +91,12 @@ export async function openImage(actor: Actor, id: string, small: boolean, admin:
     },
   });
   if (!asset) throw new NotFoundException('Фото недоступно');
+  if (asset.attachment) {
+    const message = asset.attachment.message;
+    await allowedChat(db, actor.id, message.conversationId);
+    const { clearedAt } = await chatMember(db, actor.id, message.conversationId);
+    if (message.deletedAt || (clearedAt && message.createdAt <= clearedAt)) throw new NotFoundException('Фото недоступно');
+  }
   if (admin && actor.role && asset.photo) {
     await db.auditLog.create({ data: { actorId: actor.id, action: 'VIEW_PHOTO', target: id } });
   } else if (asset.ownerId !== actor.id) {
@@ -99,9 +105,7 @@ export async function openImage(actor: Actor, id: string, small: boolean, admin:
     if (asset.photo) {
       const p = asset.photo.profile;
       if (p.hidden || p.paused || p.moderation !== 'APPROVED' || asset.photo.status !== 'APPROVED' || !asset.owner.telegramUsername) throw new NotFoundException('Фото недоступно');
-    } else if (asset.attachment && !asset.attachment.message.deletedAt) {
-      await allowedChat(db, actor.id, asset.attachment.message.conversationId);
-    } else {
+    } else if (!asset.attachment) {
       throw new NotFoundException('Фото недоступно');
     }
   }
@@ -121,6 +125,13 @@ export async function openReportedImage(actor: Actor, reportId: string, assetId:
   return readObject(`${asset.objectKey}.thumb`);
 }
 
+export async function openSupportImage(actor: Actor, ticketId: string) {
+  const ticket = await db.supportTicket.findUnique({ where: { id: ticketId }, include: { asset: true } });
+  if (!actor.role || !ticket?.asset) throw new NotFoundException('Скриншот недоступен');
+  await db.auditLog.create({ data: { actorId: actor.id, action: 'VIEW_SUPPORT_PHOTO', target: ticketId } });
+  return readObject(ticket.asset.objectKey);
+}
+
 async function readObject(key: string) {
   const object = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
   if (!object.Body) throw new NotFoundException('Фото недоступно');
@@ -129,12 +140,12 @@ async function readObject(key: string) {
 
 export async function cleanupMedia() {
   const stale = await db.asset.findMany({
-    where: { createdAt: { lt: new Date(Date.now() - 86_400_000) }, photo: null, attachment: null },
+    where: { createdAt: { lt: new Date(Date.now() - 86_400_000) }, photo: null, attachment: null, supportTicket: null },
     take: 40,
   });
   for (const asset of stale) await db.$transaction(async tx => {
     await lock(tx, `profile:${asset.ownerId}`);
-    const deleted = await tx.asset.deleteMany({ where: { id: asset.id, photo: null, attachment: null } });
+    const deleted = await tx.asset.deleteMany({ where: { id: asset.id, photo: null, attachment: null, supportTicket: null } });
     if (deleted.count) await tx.mediaDeletion.createMany({ data: [{ objectKey: asset.objectKey }], skipDuplicates: true });
   });
   const pending = await db.mediaDeletion.findMany({ where: { createdAt: { lte: new Date() } }, take: 50, orderBy: { createdAt: 'asc' } });

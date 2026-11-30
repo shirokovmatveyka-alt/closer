@@ -13,6 +13,7 @@ import { cleanupMedia, prepareStorage } from './media';
 import { initCatalog } from './profiles';
 import { realtime } from './realtime';
 import { launchBot } from './bot';
+import { deliverSupportMail } from './support';
 import { configureHosting, migrateOnStart, postgresProblem, startupProblem } from './startup';
 
 @Module({ controllers: [PublicController, ApiController, AdminController] })
@@ -113,8 +114,9 @@ async function main() {
   const stopBot = launchBot(() => problem, value => { telegramProblem = value; });
   if (hosted) void initialize();
   const maintenance = setInterval(async () => {
+    if (problem) return;
+    void deliverSupportMail().catch(() => console.error('Closer support mail queue failed'));
     try {
-      if (problem) return;
       await cleanupMedia();
       await db.session.deleteMany({ where: { expiresAt: { lt: new Date() } } });
       await db.notification.deleteMany({ where: { createdAt: { lt: new Date(Date.now() - 30 * 86_400_000) } } });

@@ -39,7 +39,7 @@ export async function api<T>(path: string, method = 'GET', data?: unknown): Prom
   return result as T;
 }
 export const q = encodeURIComponent;
-export function upload(file: File, purpose: 'PROFILE' | 'MESSAGE') {
+export function upload(file: File, purpose: 'PROFILE' | 'MESSAGE' | 'SUPPORT') {
   const form = new FormData();
   form.append('file', file);
   return api<Photo>(`/media/${purpose}`, 'POST', form);

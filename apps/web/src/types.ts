@@ -16,14 +16,14 @@ export type Settings = {
 };
 export type Me = {
   id: string; test: boolean; firstName: string; lastName: string; username: string | null; locale: string;
-  telegramPhoto: string | null; canMessage: boolean; role: 'ADMIN' | 'MODERATOR' | null;
+  telegramPhoto: string | null; canMessage: boolean; role: 'ADMIN' | 'MODERATOR' | null; adminOwner: boolean;
   settings: Settings | null; preferences: Preferences; matches: number; friends: number; incoming: number;
   profile: (Card & { birthDate: string; hidden: boolean; paused: boolean; completion: number; moderation: string }) | null;
 };
 export type Summary = { unread: number; incoming: number; likes: number };
 export type DevUser = 'sasha' | 'alina' | 'new' | 'moderator';
-export type Tab = 'discover' | 'friends' | 'likes' | 'chats' | 'profile';
-export type Section = 'support' | 'notifications' | 'privacy' | 'theme' | 'blocked' | 'account' | 'legal';
+export type Tab = 'discover' | 'friends' | 'likes' | 'chats' | 'profile' | 'more';
+export type Section = 'support' | 'feedback' | 'notifications' | 'privacy' | 'theme' | 'blocked' | 'account' | 'legal';
 export type Page<T> = { items: T[]; next: number | null };
 export type Relation = { id: string; profile: Card; status?: string; greeting?: string; createdAt: string };
 export type Conversation = { id: string; peer: Card; pinned: boolean; muted: boolean; unread: number; last?: {text:string; createdAt:string; mine:boolean}; updatedAt: string; matched:boolean; friendly:boolean };
@@ -34,5 +34,7 @@ export type Message = {
   pending?: 'sending' | 'failed';
 };
 export type Receipt = { conversationId?: string; readAt?: string | null; deliveredAt?: string | null };
-export type History = { items: Message[]; next: string | null; peer: Card; receipt: Receipt };
+export type History = { items: Message[]; next: string | null; peer: Card; receipt: Receipt; clearedAt: string | null };
 export type Contact = { username: string | null; outgoing: boolean; incoming: boolean; shared: boolean };
+
+export type Ticket = { id: string; kind: 'QUESTION' | 'BUG' | 'IDEA'; text: string; reply: string | null; assetId: string | null; createdAt: string };

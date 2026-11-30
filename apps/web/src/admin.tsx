@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, Flag, LayoutDashboard, Search, Settings2, ShieldCheck, UsersRound } from 'lucide-react';
-import { api, errorMessage, q } from './api';
+import { api, ApiError, errorMessage, q } from './api';
 import { Avatar, Brand, ChoiceField, Empty, Heading, Sheet, Skeleton } from './ui';
-import type { Card, Me, Page } from './types';
+import { ticketNames } from './feedback';
+import type { Card, Me, Page, Ticket } from './types';
 import type { Notice } from './discover';
 
 type UserRow = { id: string; telegramId: string; username?: string; name: string; banned: boolean; bannedUntil?: string; role?: string; moderation?: string; profile?: Card };
 type Report = { id: string; reason: string; status: string; toId?: string; fromId?: string; details?: string; evidence?: {text: string; createdAt: string; photoIds?: string[]}[]; createdAt: string };
-type Ticket = { id: string; text: string; reply?: string; createdAt: string };
 type Catalog = { id: string; label: string; emoji: string; enabled: boolean };
 type Setting = { key: string; value: string };
 type Audit = { id: string; action: string; target?: string; actorId?: string; createdAt: string };
@@ -18,19 +18,25 @@ const statNames: Record<string, string> = { users: 'Зарегистрирова
 const blank: Catalog = { id: '', label: '', emoji: '', enabled: true };
 const modNames: Record<string, string> = { APPROVE: 'Одобрить анкету', REJECT: 'Отклонить анкету', BAN: 'Заблокировать навсегда', TEMP_BAN: 'Заблокировать временно', UNBAN: 'Снять блокировку', APPROVE_PHOTO: 'Одобрить фотографию', REJECT_PHOTO: 'Отклонить фотографию' };
 
-export default function Admin({ me, notice }: { me: Me; notice: Notice }) {
-  const [view, setView] = useState<View>('stats');
+export default function Admin({ me, notice, changed }: { me: Me; notice: Notice; changed: (me: Me) => void }) {
+  const [view, setView] = useState<View>(() => {
+    const view = new URLSearchParams(location.search).get('view');
+    return view === 'support' || view === 'reports' ? view : 'stats';
+  });
   const [records, setRecords] = useState<Page<Row>>();
   const [stats, setStats] = useState<Record<string, number>>();
   const [search, setSearch] = useState('');
   const [target, setTarget] = useState<UserRow>();
   const [action, setAction] = useState('');
   const [reason, setReason] = useState('');
+  const [password, setPassword] = useState('');
+  const [removing, setRemoving] = useState(false);
   const [hours, setHours] = useState(24);
   const [photoId, setPhotoId] = useState('');
   const [report, setReport] = useState<Report>();
   const [reportPhoto, setReportPhoto] = useState<string>();
   const [ticket, setTicket] = useState<Ticket>();
+  const [ticketPhoto, setTicketPhoto] = useState(false);
   const [catalog, setCatalog] = useState<Catalog>();
   const [reply, setReply] = useState('');
   const [announcement, setAnnouncement] = useState('');
@@ -58,11 +64,26 @@ export default function Admin({ me, notice }: { me: Me; notice: Notice }) {
     return () => { active = false; clearTimeout(timer); };
   }, [endpoint, me.role, refresh, search, view]);
 
+  async function unlock(event: React.FormEvent) {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    try {
+      await api('/admin/unlock', 'POST', { password });
+      changed(await api<Me>('/me'));
+    } catch (e) { notice(errorMessage(e)); }
+    finally { setPassword(''); setBusy(false); }
+  }
   async function mutate(fn: () => Promise<unknown>, success: string) {
     if (busy) return;
     setBusy(true);
     try { await fn(); setRefresh(v => v + 1); notice(success); }
-    catch (e) { notice(errorMessage(e)); } finally { setBusy(false); }
+    catch (e) {
+      notice(errorMessage(e));
+      if (e instanceof ApiError && e.status === 403 && me.adminOwner) {
+        void api<Me>('/me').then(changed, () => {});
+      }
+    } finally { setBusy(false); }
   }
   async function evidence(id: string) {
     try { setReport(await api<Report>(`/admin/reports/${id}`)); } catch (e) { notice(errorMessage(e)); }
@@ -76,6 +97,14 @@ export default function Admin({ me, notice }: { me: Me; notice: Notice }) {
   }
   function chooseUser(row: UserRow) { setTarget(row); setAction(''); setReason(''); setPhotoId(''); }
   const views: View[] = isAdmin ? ['stats', 'users', 'reports', 'support', 'catalog', 'config', 'audit'] : ['stats', 'users', 'reports', 'support', 'catalog'];
+  if (!me.role && me.adminOwner) return <main className="entry"><Brand />
+    <form className="surface profile-panel form-stack admin-password" onSubmit={unlock}>
+      <ShieldCheck size={29} /><h1>Вход в панель Closer</h1>
+      <label>Пароль панели<input type="password" autoComplete="current-password" value={password} maxLength={256}
+        onChange={event => setPassword(event.target.value)} required /></label>
+      <button className="primary" disabled={busy || !password}>Войти</button>
+      <a className="secondary" href="/">В Closer</a>
+    </form></main>;
   if (!me.role) return <main className="entry"><Brand /><Empty icon={ShieldCheck} title="Доступ ограничен" description="Панель доступна администраторам и модераторам." action={<a href="/" className="secondary">В Closer</a>} /></main>;
   return <main className="admin-page">
     <header className="admin-bar"><Brand /><a href="/" className="secondary"><ArrowLeft size={17} />В Closer</a></header>
@@ -86,7 +115,7 @@ export default function Admin({ me, notice }: { me: Me; notice: Notice }) {
       {view === 'stats' && stats && <div className="admin-stats">{Object.entries(statNames).map(([key, label]) => <article className="surface" key={key}><small>{label}</small><b>{stats[key]}{key === 'conversion' ? '%' : ''}</b></article>)}</div>}
       {view === 'users' && <div className="surface admin-rows">{(records?.items as UserRow[] ?? []).map(v => <button className="person-line" key={v.id} onClick={() => chooseUser(v)}><Avatar profile={v.profile ?? { firstName: v.name, photos: [] }} /><div><strong>{v.name}</strong><small>{v.username ? `@${v.username}` : 'Без username'} · {v.telegramId}</small></div><span className="chip">{v.banned ? 'Заблокирован' : v.bannedUntil && Date.parse(v.bannedUntil) > Date.now() ? 'Временная блокировка' : v.moderation || 'Без анкеты'}</span></button>)}</div>}
       {view === 'reports' && <div className="surface admin-rows">{(records?.items as Report[] ?? []).map(v => <button className="person-line" onClick={() => evidence(v.id)} key={v.id}><Flag size={21} /><div><strong>{v.reason}</strong><small>{new Date(v.createdAt).toLocaleDateString('ru')}</small></div><span className="chip">{({ OPEN: 'Открыта', RESOLVED: 'Обработана', DISMISSED: 'Отклонена' } as Record<string, string>)[v.status]}</span></button>)}</div>}
-      {view === 'support' && <div className="surface admin-rows">{(records?.items as Ticket[] ?? []).map(v => <button className="person-line" onClick={() => { setTicket(v); setReply(v.reply ?? ''); }} key={v.id}><div><strong>{v.text.slice(0, 96)}</strong><small>{new Date(v.createdAt).toLocaleDateString('ru')}</small></div><span className="chip">{v.reply ? 'Отвечено' : 'Новое'}</span></button>)}</div>}
+      {view === 'support' && <div className="surface admin-rows">{(records?.items as Ticket[] ?? []).map(v => <button className="person-line" onClick={() => { setTicket(v); setReply(v.reply ?? ''); }} key={v.id}><div><strong>{v.text.slice(0, 96)}</strong><small>{ticketNames[v.kind]} · {new Date(v.createdAt).toLocaleDateString('ru')}</small></div><span className="chip">{v.reply ? 'Отвечено' : 'Новое'}</span></button>)}</div>}
       {view === 'catalog' && <div className="surface profile-panel form-stack">{isAdmin && <button className="primary" onClick={() => setCatalog(blank)}>Добавить интерес</button>}
         <div className="chip-set">{(records?.items as Catalog[] ?? []).map(v => isAdmin ? <button className={`chip ${v.enabled ? 'selected' : ''}`} key={v.id} onClick={() => setCatalog(v)}>{v.emoji} {v.label}</button> : <span className="chip" key={v.id}>{v.emoji} {v.label}</span>)}</div></div>}
       {view === 'config' && <div className="surface profile-panel form-stack"><Settings2 size={24} /><label className="check-label"><input type="checkbox" checked={review} disabled={busy} onChange={e => { const value = e.target.checked; void mutate(() => api('/admin/config', 'PUT', { key: 'requireReview', value: String(value) }), 'Настройки обновлены'); }} />Проверять новые анкеты и новые фото перед публикацией</label>
@@ -108,7 +137,20 @@ export default function Admin({ me, notice }: { me: Me; notice: Notice }) {
         <label>Основание<textarea value={reason} onChange={e => setReason(e.target.value)} minLength={3} maxLength={500} rows={3} required /></label>
         <button className="primary" disabled={busy || !action}>Применить</button>
       </form>
-    </div></Sheet>}
+      {isAdmin && target.id !== me.id && <button type="button" className="danger" onClick={() => { setReason(''); setRemoving(true); }}>Удалить пользователя</button>}
+    </div>{removing && <Sheet title="Удалить пользователя" close={() => setRemoving(false)}>
+      <form className="form-stack" onSubmit={e => {
+        e.preventDefault();
+        void mutate(async () => {
+          await api(`/admin/users/${target.id}`, 'DELETE', { confirm: true, reason });
+          setRemoving(false); setTarget(undefined);
+        }, 'Пользователь удалён');
+      }}>
+        <p>Анкета, фотографии и диалоги пользователя {target.name} будут удалены. Пользователь сможет зарегистрироваться заново.</p>
+        <label>Причина удаления<textarea value={reason} onChange={event => setReason(event.target.value)} rows={3} minLength={3} maxLength={500} required /></label>
+        <button className="danger" disabled={busy || reason.trim().length < 3}>Удалить аккаунт</button>
+      </form>
+    </Sheet>}</Sheet>}
     {report && <Sheet title="Материалы жалобы" close={() => setReport(undefined)}><div className="form-stack">
       <p><strong>{report.reason}</strong></p><p className="wrapped-text">{report.details}</p>{report.evidence?.map((v, i) => <blockquote className="ticket" key={i}>{v.text || 'В сообщении была фотография'}<br /><small>{new Date(v.createdAt).toLocaleString('ru')}</small>
         {v.photoIds?.map(photo => <button type="button" className="text-button" key={photo} onClick={() => setReportPhoto(photo)}>Открыть фото из жалобы</button>)}
@@ -118,7 +160,11 @@ export default function Admin({ me, notice }: { me: Me; notice: Notice }) {
     </div>{reportPhoto && <Sheet title="Фотография из жалобы" close={() => setReportPhoto(undefined)}>
       <img className="viewer-photo" src={`/api/admin/reports/${report.id}/media/${reportPhoto}`} alt="Фотография из жалобы" />
     </Sheet>}</Sheet>}
-    {ticket && <Sheet title="Обращение в поддержку" close={() => setTicket(undefined)}><form className="form-stack" onSubmit={e => { e.preventDefault(); void mutate(async () => { await api(`/admin/support/${ticket.id}`, 'PATCH', { reply }); setTicket(undefined); }, 'Ответ отправлен'); }}><p className="wrapped-text">{ticket.text}</p><label>Ответ<textarea value={reply} onChange={e => setReply(e.target.value)} rows={4} maxLength={2000} required /></label><button className="primary" disabled={busy}>Отправить ответ</button></form></Sheet>}
+    {ticket && <Sheet title="Обращение в поддержку" close={() => setTicket(undefined)}><form className="form-stack" onSubmit={e => { e.preventDefault(); void mutate(async () => { await api(`/admin/support/${ticket.id}`, 'PATCH', { reply }); setTicket(undefined); }, 'Ответ отправлен'); }}><small>{ticketNames[ticket.kind]} · {ticket.id}</small><p className="wrapped-text">{ticket.text}</p>
+      {ticket.assetId && <button type="button" className="secondary" onClick={() => setTicketPhoto(true)}>Открыть скриншот</button>}
+      <label>Ответ<textarea value={reply} onChange={e => setReply(e.target.value)} rows={4} maxLength={2000} required /></label><button className="primary" disabled={busy}>Отправить ответ</button></form>{ticketPhoto && <Sheet title="Скриншот обращения" close={() => setTicketPhoto(false)}>
+      <img className="viewer-photo" src={`/api/admin/support/${ticket.id}/media`} alt="Скриншот обращения" />
+    </Sheet>}</Sheet>}
     {catalog && <Sheet title="Интерес" close={() => setCatalog(undefined)}><form className="form-stack" onSubmit={e => { e.preventDefault(); void mutate(async () => { await api('/admin/catalog', 'PUT', catalog); setCatalog(undefined); }, 'Интерес сохранён'); }}>
       <div className="field-pair"><label>Идентификатор<input value={catalog.id} onChange={e => setCatalog({ ...catalog, id: e.target.value })} disabled={Boolean(records?.items.some(v => 'id' in v && v.id === catalog.id)) && catalog !== blank && (records?.items as Catalog[]).includes(catalog)} pattern="[a-z0-9-]{2,45}" required /></label><label>Эмодзи<input value={catalog.emoji} onChange={e => setCatalog({ ...catalog, emoji: e.target.value })} maxLength={12} /></label></div>
       <label>Название<input value={catalog.label} onChange={e => setCatalog({ ...catalog, label: e.target.value })} maxLength={50} required /></label><label className="check-label"><input type="checkbox" checked={catalog.enabled} onChange={e => setCatalog({ ...catalog, enabled: e.target.checked })} />Доступен в приложении</label>

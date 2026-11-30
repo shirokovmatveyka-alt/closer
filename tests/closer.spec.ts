@@ -17,7 +17,7 @@ test('Лента, фильтры, частные настройки и нави�
     await expect(page.getByText('Тестовая анкета', { exact: true }).first()).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     const nav = page.getByRole('navigation', { name: width <= 640 ? 'Нижняя навигация' : 'Основная навигация' });
-    await expect(nav.getByRole('button')).toHaveCount(5);
+    await expect(nav.getByRole('button')).toHaveCount(6);
     await nav.getByRole('button', { name: 'Друзья' }).click();
     await expect(page.getByRole('heading', { name: 'Друзья', exact: true })).toBeVisible();
     await nav.getByRole('button', { name: 'Симпатии' }).click();
@@ -187,6 +187,38 @@ test('Регистрация, дружба, чат и обмен контакт�
     await expect(page.getByRole('heading', { name: 'Это взаимно!' })).toBeVisible();
     await page.getByRole('button', { name: 'Начать общение' }).click();
     await expect(page.locator('.message-bubble')).toContainText('Как прошёл твой день?');
+    await page.getByRole('textbox', { name: 'Сообщение' }).fill('Временное сообщение');
+    await page.getByRole('button', { name: 'Отправить сообщение' }).click();
+    await expect(peer.getByText('Временное сообщение', { exact: true })).toBeVisible();
+    await page.locator('.message-row').filter({ hasText: 'Временное сообщение' })
+      .getByRole('button', { name: 'Действия с сообщением' }).click();
+    await page.getByRole('button', { name: 'Удалить сообщение', exact: true }).click();
+    await page.getByRole('button', { name: 'Удалить у всех', exact: true }).click();
+    await expect(peer.getByText('Сообщение удалено', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Настройки диалога' }).click();
+    await page.getByRole('button', { name: 'Удалить диалог', exact: true }).click();
+    await page.getByRole('button', { name: 'Удалить у себя' }).click();
+    await expect(page.locator('.chat-list-row')).toHaveCount(0);
+    await expect(bottom(page)).toBeVisible();
+    await expect(peer.locator('.message-bubble').getByText('Как прошёл твой день?', { exact: true })).toBeVisible();
+
+    await bottom(page).getByRole('button', { name: 'Ещё', exact: true }).click();
+    await page.getByRole('button', { name: /Частые вопросы/ }).click();
+    const faq = page.getByRole('dialog', { name: 'Частые вопросы' });
+    const question = faq.getByRole('button', { name: 'Что происходит, если удалить диалог?' });
+    await question.click();
+    await expect(question).toHaveAttribute('aria-expanded', 'true');
+    await question.click();
+    await expect(question).toHaveAttribute('aria-expanded', 'false');
+    await faq.getByRole('button', { name: 'Закрыть' }).click();
+    await page.getByRole('button', { name: /Сообщить о баге или предложить идею/ }).click();
+    const feedback = page.getByRole('dialog', { name: 'Сообщить о баге или предложить идею' });
+    await feedback.getByRole('button', { name: 'Идея' }).click();
+    await feedback.getByLabel('Что предлагаешь?').fill('Добавить больше тем для общения');
+    await feedback.getByLabel('Добавить скриншот').setInputFiles('dev/photos/masha.jpg');
+    await expect(feedback.getByAltText('Выбранный скриншот')).toBeVisible();
+    await feedback.getByRole('button', { name: 'Отправить обращение' }).click();
+    await expect(feedback.getByText('Добавить больше тем для общения')).toBeVisible();
   } finally {
     await peerContext.close();
     await page.request.delete('/api/me', { data: { confirm: true } });

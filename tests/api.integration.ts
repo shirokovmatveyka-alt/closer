@@ -7,11 +7,14 @@ import { once } from 'node:events';
 import { io, type Socket } from 'socket.io-client';
 import sharp from 'sharp';
 import { fixtureToken, signedInitData } from './fixtures';
+import { db } from '../apps/api/src/db';
+import { deliverSupportMail } from '../apps/api/src/support';
 import { termsVersion } from '../config/catalog';
 
 const port = process.env.TEST_API_PORT ?? '14000';
 const origin = `http://localhost:${port}`;
 const prefix = 'it' + randomInt(100000, 999999);
+const panelPassword = 'fixture-panel-secret';
 const adminTelegramId = randomInt(1_200_000_000_000, 1_300_000_000_000);
 let child: ChildProcess;
 let output = '';
@@ -22,7 +25,7 @@ before(async () => {
   assert.notEqual(process.env.NODE_ENV, 'production');
   assert.equal(process.env.DEV_AUTH, 'true', 'Используйте изолированное окружение разработки');
   child = spawn(process.execPath, ['--import', 'tsx', 'apps/api/src/main.ts'], {
-    env: { ...process.env, NODE_ENV: 'test', TSX_TSCONFIG_PATH: 'apps/api/tsconfig.json', APP_URL: origin, PORT: port, BOT_TOKEN: fixtureToken, ADMIN_TELEGRAM_IDS: String(adminTelegramId) },
+    env: { ...process.env, NODE_ENV: 'test', TSX_TSCONFIG_PATH: 'apps/api/tsconfig.json', APP_URL: origin, PORT: port, BOT_TOKEN: fixtureToken, ADMIN_TELEGRAM_ID: String(adminTelegramId), ADMIN_PASSWORD: panelPassword },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   child.stdout?.on('data', chunk => { output += chunk.toString(); });
@@ -39,6 +42,7 @@ after(async () => {
   if (!child) return;
   await Promise.allSettled(users.map(u => request('/me', u, 'DELETE', { confirm: true }, 200)));
   if (child.exitCode === null) { child.kill(); await once(child, 'exit'); }
+  await db.$disconnect();
 });
 
 async function request<T = any>(path: string, user?: User, method = 'GET', data?: unknown, status = 200) {
@@ -65,7 +69,7 @@ async function newUser(name: string, telegramId = randomInt(1_000_000_000_000, 1
   return { user: u, signed };
 }
 
-async function image(user: User, purpose: 'PROFILE' | 'MESSAGE' = 'PROFILE', invalid = false) {
+async function image(user: User, purpose: 'PROFILE' | 'MESSAGE' | 'SUPPORT' = 'PROFILE', invalid = false) {
   const jpeg = await sharp({ create: { width: 24, height: 32, channels: 3, background: '#8170dd' } }).jpeg().withMetadata().toBuffer();
   const form = new FormData();
   form.set('file', new Blob([new Uint8Array(jpeg)], { type: invalid ? 'image/png' : 'image/jpeg' }), invalid ? 'fake.png' : 'photo.jpg');
@@ -209,12 +213,36 @@ test('Дружба открывает один диалог и отдельно�
   await request(`/profiles/${b.id}/reaction`, a, 'POST', { action: 'like' });
   assert.equal((await request(`/profiles/${a.id}/reaction`, b, 'POST', { action: 'like' })).body.conversationId, cid);
   assert.equal((await request('/chats', a)).body.items.length, 1);
+  const photo = await image(b, 'MESSAGE');
+  const old = (await request(`/chats/${cid}/messages`, b, 'POST', { text: 'Старая история', clientId: randomUUID(), assetId: photo.id }, 201)).body;
+  await request(`/chats/${cid}`, a, 'DELETE');
+  assert.deepEqual((await request('/chats', a)).body.items, []);
+  assert.equal((await request('/summary', a)).body.unread, 0);
+  assert.deepEqual((await request(`/chats/${cid}/messages`, a)).body.items, []);
+  await request(`/chats/${cid}/messages?cursor=${old.id}`, a, 'GET', undefined, 400);
+  await request(photo.url.slice(4), a, 'GET', undefined, 404);
+  await request(photo.url.slice(4), b);
+  assert.equal((await request(`/chats/${cid}/messages`, b)).body.items[0].id, old.id);
+  await request(`/chats/${cid}/messages`, b, 'POST', { text: 'Новое сообщение', clientId: randomUUID(), replyToId: old.id }, 201);
+  const visible = (await request(`/chats/${cid}/messages`, a)).body.items;
+  assert.equal((await request('/chats', a)).body.items[0].id, cid);
+  assert.equal(visible.length, 1);
+  assert.equal(visible[0].replyTo, null);
 });
 
 test('Администратор открывает материалы жалобы с аудитом и может ограничить аккаунт', async () => {
   const { user: admin } = await newUser('Admin', adminTelegramId);
   const { user: reporter } = await newUser('Elena');
   const { user: subject } = await newUser('Fedor');
+  assert.equal((await request('/me', admin)).body.adminOwner, true);
+  await request('/admin/users', admin, 'GET', undefined, 403);
+  await request('/admin/unlock', reporter, 'POST', { password: panelPassword }, 403);
+  await request('/admin/unlock', admin, 'POST', { password: 'wrong' }, 403);
+  await request('/admin/unlock', admin, 'POST', { password: panelPassword });
+  assert.equal((await request('/me', admin)).body.role, 'ADMIN');
+  assert.equal((await request(`/admin/users?search=${subject.id}`, admin)).body.items[0].id, subject.id);
+  await request(`/admin/users/${admin.id}`, admin, 'DELETE', { confirm: true, reason: 'Проверка' }, 403);
+  await request(`/admin/users/${subject.id}`, reporter, 'DELETE', { confirm: true, reason: 'Проверка' }, 403);
   await request('/profile', reporter, 'PUT', profile('Елена', (await image(reporter)).id));
   await request('/profile', subject, 'PUT', profile('Фёдор', (await image(subject)).id));
   await request(`/profiles/${subject.id}/reaction`, reporter, 'POST', { action: 'like' });
@@ -238,4 +266,26 @@ test('Администратор открывает материалы жало�
   await request('/settings', reporter, 'PATCH', { notifications: ['ANNOUNCEMENT'] });
   const outbox = (await request('/admin/announcement', admin, 'POST', { text: 'Интеграционная проверка очереди' }, 201)).body;
   assert(outbox.count >= 1);
+  const screenshot = await image(reporter, 'SUPPORT');
+  await request('/support', subject, 'POST', { kind: 'BUG', text: 'Чужое фото', assetId: screenshot.id }, 400);
+  const ticket = (await request('/support', reporter, 'POST', { kind: 'IDEA', text: 'Предложение для Closer', assetId: screenshot.id }, 201)).body;
+  assert.equal(ticket.assetId, screenshot.id);
+  await request(`/admin/support/${ticket.id}/media`, subject, 'GET', undefined, 403);
+  await request(`/admin/support/${ticket.id}/media`, admin);
+  const supportMail = await db.supportMail.findUniqueOrThrow({ where: { ticketId: ticket.id } });
+  const emails: { subject: string; text: string }[] = [];
+  await deliverSupportMail(async (url, options) => {
+    assert.equal(url, 'https://api.resend.com/emails');
+    assert.match(String(new Headers(options?.headers).get('idempotency-key')), /^closer-/);
+    emails.push(JSON.parse(String(options?.body)));
+    return Response.json({ id: 'fixture' });
+  }, { SUPPORT_EMAIL: 'support@example.test', SUPPORT_FROM_EMAIL: 'closer@example.test', RESEND_API_KEY: 'fixture', APP_URL: origin });
+  assert(emails.some(email => email.text.includes(ticket.id) && email.text.includes('Предложение для Closer')));
+  assert(emails.some(email => email.text.includes(report.id) && !email.text.includes('Проверка модерации')));
+  assert((await db.supportMail.findUniqueOrThrow({ where: { id: supportMail.id } })).sentAt);
+  await request(`/admin/users/${subject.id}`, admin, 'DELETE', { confirm: true, reason: 'Проверка удаления' });
+  await request('/me', subject, 'GET', undefined, 401);
+  assert.deepEqual((await request(`/admin/users?search=${subject.id}`, admin)).body.items, []);
+  assert((await request('/admin/audit', admin)).body.items.some((row: { target: string; action: string }) => row.target === subject.id && row.action === 'DELETE_USER'));
+
 });

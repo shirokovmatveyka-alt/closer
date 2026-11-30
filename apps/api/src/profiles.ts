@@ -5,7 +5,7 @@ import { interests, termsVersion } from '../../../config/catalog';
 import { db, localAuth, lock, redis, type Db } from './db';
 import { preferencesSchema, profileSchema } from './contracts';
 import { ageInYears, isBanned, yearCutoff } from './security';
-import type { Actor } from './session';
+import { isAdminOwner, type Actor } from './session';
 
 export const userCardInclude = {
   profile: { include: { photos: { orderBy: { position: 'asc' }, include: { asset: true } } } },
@@ -93,7 +93,7 @@ export async function me(actor: Actor) {
   const p = user.profile;
   return {
     id: user.id, firstName: user.firstName, lastName: user.lastName, locale: user.locale,
-    username: user.telegramUsername, test: user.isTest, telegramPhoto: user.telegramPhoto, canMessage: user.canMessage, role: actor.role?.role ?? null,
+    username: user.telegramUsername, test: user.isTest, telegramPhoto: user.telegramPhoto, canMessage: user.canMessage, role: actor.role?.role ?? null, adminOwner: isAdminOwner(actor.telegramId),
     settings: user.settings, preferences: prefs, matches, friends, incoming, profile: p && {
       ...card(user, [], true)!, birthDate: p.birthDate.toISOString().slice(0, 10), hidden: p.hidden, paused: p.paused, moderation: p.moderation,
       completion: Math.round((6 + Number(Boolean(p.bio)) + Number(user.interests.length > 0) + Number(p.photos.length > 1) + Number(p.traits.length > 0)) * 10),

@@ -96,6 +96,7 @@ model Asset {
   createdAt DateTime @default(now()) @db.Timestamptz
   photo     Photo?
   attachment MessageAttachment?
+  supportTicket SupportTicket?
   @@index([ownerId, createdAt])
 }
 
@@ -235,6 +236,8 @@ model ConversationMember {
   pinned         Boolean @default(false)
   readAt         DateTime? @db.Timestamptz
   deliveredAt    DateTime? @db.Timestamptz
+  clearedAt      DateTime? @db.Timestamptz
+  hidden         Boolean @default(false)
   user           User @relation(fields: [userId], references: [id], onDelete: Cascade)
   conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   @@id([userId, conversationId])
@@ -299,6 +302,7 @@ model Report {
   createdAt DateTime @default(now()) @db.Timestamptz
   from      User? @relation("reportFrom", fields: [fromId], references: [id], onDelete: SetNull)
   to        User? @relation("reportTo", fields: [toId], references: [id], onDelete: SetNull)
+  mail      SupportMail?
   @@index([status, createdAt])
   @@index([fromId, toId, createdAt])
 }
@@ -361,9 +365,25 @@ model SupportTicket {
   userId    String
   user      User @relation(fields: [userId], references: [id], onDelete: Cascade)
   text      String
+  kind      String @default("QUESTION")
+  assetId   String? @unique
+  asset     Asset? @relation(fields: [assetId], references: [id], onDelete: SetNull)
+  mail      SupportMail?
   reply     String?
   createdAt DateTime @default(now()) @db.Timestamptz
   @@index([userId, createdAt])
+}
+
+model SupportMail {
+  id        String @id @default(uuid())
+  ticketId  String? @unique
+  reportId  String? @unique
+  ticket    SupportTicket? @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  report    Report? @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  nextAt    DateTime @default(now()) @db.Timestamptz
+  sentAt    DateTime? @db.Timestamptz
+  attempts  Int @default(0)
+  @@index([sentAt, nextAt])
 }
 
 model AppSetting {
